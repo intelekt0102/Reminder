@@ -18,6 +18,16 @@ CREATE TABLE IF NOT EXISTS reminders (
 ALTER TABLE reminders ADD COLUMN IF NOT EXISTS grp BIGINT;   -- bitta xabardan yaratilganlar guruhi
 CREATE INDEX IF NOT EXISTS reminders_due_idx ON reminders (remind_at) WHERE NOT sent;
 CREATE INDEX IF NOT EXISTS reminders_chat_idx ON reminders (chat_id) WHERE NOT sent;
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id     BIGINT PRIMARY KEY,
+    full_name   TEXT        NOT NULL DEFAULT '',
+    username    TEXT,
+    status      TEXT        NOT NULL,           -- pending | approved | rejected | blocked
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    decided_at  TIMESTAMPTZ,
+    decided_by  BIGINT
+);
 """
 
 
@@ -86,5 +96,65 @@ class DB:
     async def mark_sent(self, rid: int):
         await self.pool.execute("UPDATE reminders SET sent = TRUE WHERE id = $1", rid)
 
+    async def delete_sent(self, rid: int, chat_id: int) -> bool:
+        """Yuborilgan bir martalik eslatmani o'chiradi ("✅ Bajarildi" bosilganda)."""
+        res = await self.pool.execute(
+            "DELETE FROM reminders WHERE id = $1 AND chat_id = $2 AND sent", rid, chat_id)
+        return res.endswith(" 1")
+
+    async def cleanup(self, days: int = 2) -> int:
+        """Yuborilganiga `days` kundan oshgan eslatmalarni o'chiradi."""
+        res = await self.pool.execute(
+            "DELETE FROM reminders WHERE sent AND remind_at < now() - make_interval(days => $1)", days)
+        return int(res.split()[-1])
+
     async def reschedule(self, rid: int, when: datetime):
         await self.pool.execute("UPDATE reminders SET remind_at = $2 WHERE id = $1", rid, when)
+
+    # ---------------- Foydalanuvchilar (admin tasdig'i) ----------------
+    async def get_user(self, user_id: int):
+        return await self.pool.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
+
+    async def create_pending(self, user_id: int, full_name: str, username: str | None) -> bool:
+        """Yangi so'rov yaratadi. Foydalanuvchi allaqachon bo'lsa False qaytaradi."""
+        res = await self.pool.execute(
+            "INSERT INTO users (user_id, full_name, username, status) VALUES ($1, $2, $3, 'pending') "
+            "ON CONFLICT (user_id) DO NOTHING", user_id, full_name, username)
+        return res.endswith(" 1")
+
+    async def set_status(self, user_id: int, status: str, admin_id: int | None,
+                         only_if: tuple[str, ...] | None = None) -> bool:
+        """Holatni o'zgartiradi. only_if berilsa, faqat joriy holat shulardan biri bo'lsa."""
+        if only_if:
+            res = await self.pool.execute(
+                "UPDATE users SET status = $2, decided_at = now(), decided_by = $3 "
+                "WHERE user_id = $1 AND status = ANY($4::text[])", user_id, status, admin_id, list(only_if))
+        else:
+            res = await self.pool.execute(
+                "UPDATE users SET status = $2, decided_at = now(), decided_by = $3 WHERE user_id = $1",
+                user_id, status, admin_id)
+        return res.endswith(" 1")
+
+    async def ensure_approved(self, user_ids: list[int]):
+        """Ro'yxatdagilarni tasdiqlangan qiladi (ALLOWED_USERS va eski foydalanuvchilar uchun)."""
+        for uid in user_ids:
+            await self.pool.execute(
+                "INSERT INTO users (user_id, status, decided_at) VALUES ($1, 'approved', now()) "
+                "ON CONFLICT (user_id) DO UPDATE SET status = 'approved' WHERE users.status = 'pending'", uid)
+
+    async def list_users(self, limit: int = 60):
+        return await self.pool.fetch(
+            "SELECT * FROM users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, "
+            "created_at LIMIT $1", limit)
+
+    async def chats_with_reminders(self) -> list[int]:
+        rows = await self.pool.fetch("SELECT DISTINCT chat_id FROM reminders")
+        return [r["chat_id"] for r in rows]
+
+    async def delete_user_reminders(self, chat_id: int) -> int:
+        res = await self.pool.execute("DELETE FROM reminders WHERE chat_id = $1", chat_id)
+        return int(res.split()[-1])
+
+    async def update_profile(self, user_id: int, full_name: str, username: str | None):
+        await self.pool.execute("UPDATE users SET full_name = $2, username = $3 WHERE user_id = $1",
+                                user_id, full_name, username)

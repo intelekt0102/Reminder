@@ -28,6 +28,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
+import access
 import ai
 from db import DB
 from time_parser import ParseResult, clean_text, next_occurrence, parse, repeat_label, short_when
@@ -39,10 +40,18 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATABASE_URL = os.environ["DATABASE_URL"]
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Tashkent"))
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "20"))
-# Bo'sh qoldirilsa hamma foydalana oladi. Faqat o'zingiz uchun: ALLOWED_USERS=123456789
-ALLOWED = {int(x) for x in os.getenv("ALLOWED_USERS", "").replace(" ", "").split(",") if x}
+# Yuborilgan eslatma "keyinga surish" tugmasi ishlashi uchun shuncha kun saqlanadi, keyin o'chadi
+KEEP_SENT_DAYS = int(os.getenv("KEEP_SENT_DAYS", "2"))
 
 router = Router()
+
+WELCOME = (
+    "👋 Nimani va qachon eslatay? Shunchaki yozing:\n\n"
+    "<i>Kommunal to'lov 3 kundan keyin</i>\n"
+    "<i>ertaga soat 9da onamga qo'ng'iroq</i>\n"
+    "<i>har kuni soat 8da dori</i>\n\n"
+    "Ro'yxat uchun <b>eslatmalarim</b> deb yozing."
+)
 
 EXAMPLES = (
     "• <i>Kommunal to'lov 3 kundan keyin eslat</i>\n"
@@ -71,10 +80,6 @@ def now() -> datetime:
     return datetime.now(TZ)
 
 
-def allowed(user_id: int | None) -> bool:
-    return not ALLOWED or (user_id in ALLOWED)
-
-
 # ---------------- Klaviaturalar ----------------
 def kb_saved(grp: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
@@ -85,9 +90,7 @@ def kb_saved(grp: int) -> InlineKeyboardMarkup:
 def kb_alert(rid: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="✅", callback_data=f"done:{rid}"),
-        InlineKeyboardButton(text="5 daq", callback_data=f"snz:{rid}:5"),
         InlineKeyboardButton(text="10 daq", callback_data=f"snz:{rid}:10"),
-        InlineKeyboardButton(text="30 daq", callback_data=f"snz:{rid}:30"),
         InlineKeyboardButton(text="1 soat", callback_data=f"snz:{rid}:60"),
         InlineKeyboardButton(text="Ertaga", callback_data=f"snz:{rid}:1440"),
     ]])
@@ -138,13 +141,10 @@ async def save_and_confirm(message: Message, db: DB, state: FSMContext,
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
-    await message.answer(
-        "👋 Nimani va qachon eslatay? Shunchaki ayting:\n\n"
-        "<i>- Kommunal to'lov 3 kundan keyin</i>\n"
-        "<i>- Ertaga soat 9da onamga qo'ng'iroq qilmoqchiman</i>\n"
-        "<i>- Har kuni soat 8da dori</i>\n\n"
-        "Ro'yxat uchun <b>eslatmalarim</b> deb yozing."
-    )
+    text = WELCOME
+    if access.is_admin(message.from_user.id):
+        text += "\n\n👑 Siz adminsiz. Foydalanuvchilarni boshqarish uchun <b>foydalanuvchilar</b> deb yozing."
+    await message.answer(text)
 
 
 @router.message(Command("yordam", "help"))
@@ -305,7 +305,8 @@ async def cb_delete_group(cb: CallbackQuery, db: DB):
 
 
 @router.callback_query(F.data.startswith("done:"))
-async def cb_done(cb: CallbackQuery):
+async def cb_done(cb: CallbackQuery, db: DB):
+    await db.delete_sent(int(cb.data.split(":")[1]), cb.message.chat.id)   # bazadan ham o'chadi
     await cb.answer("Barakalla! ✅")
     await cb.message.edit_text(f"✅ <s>{esc(title_of(cb.message))}</s>")
 
@@ -324,11 +325,19 @@ async def cb_snooze(cb: CallbackQuery, db: DB):
             InlineKeyboardButton(text="🗑 Eslatmani bekor qilish", callback_data=f"del:{new_id}")]]),
     )
 
+
 # ---------------- Fon jarayoni: eslatmalarni yuborish ----------------
 async def scheduler(bot: Bot, db: DB):
     log.info("Scheduler ishga tushdi (har %s s)", CHECK_INTERVAL)
+    last_cleanup = None
     while True:
         try:
+            # Soatiga bir marta: yuborilganiga KEEP_SENT_DAYS kundan oshgan eslatmalarni tozalash
+            if last_cleanup is None or now() - last_cleanup > timedelta(hours=1):
+                removed = await db.cleanup(KEEP_SENT_DAYS)
+                if removed:
+                    log.info("Bazadan %s ta eski eslatma o'chirildi", removed)
+                last_cleanup = now()
             for r in await db.due():
                 when = r["remind_at"].astimezone(TZ)
                 late = now() - when > timedelta(minutes=5)
@@ -360,17 +369,7 @@ async def main():
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(db=db)
 
-    if ALLOWED:
-        @dp.message.outer_middleware()
-        async def only_allowed_msg(handler, event, data):
-            if allowed(event.from_user and event.from_user.id):
-                return await handler(event, data)
-
-        @dp.callback_query.outer_middleware()
-        async def only_allowed_cb(handler, event, data):
-            if allowed(event.from_user and event.from_user.id):
-                return await handler(event, data)
-
+    await access.setup(dp, db, WELCOME)          # admin tasdig'i (ADMIN_IDS bo'lsa)
     dp.include_router(router)
     await bot.delete_my_commands()               # "Menu" tugmasi va buyruqlar ro'yxati ko'rinmasin
     task = asyncio.create_task(scheduler(bot, db))
