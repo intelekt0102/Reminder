@@ -85,7 +85,9 @@ def kb_saved(grp: int) -> InlineKeyboardMarkup:
 def kb_alert(rid: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="✅", callback_data=f"done:{rid}"),
+        InlineKeyboardButton(text="5 daq", callback_data=f"snz:{rid}:5"),
         InlineKeyboardButton(text="10 daq", callback_data=f"snz:{rid}:10"),
+        InlineKeyboardButton(text="30 daq", callback_data=f"snz:{rid}:30"),
         InlineKeyboardButton(text="1 soat", callback_data=f"snz:{rid}:60"),
         InlineKeyboardButton(text="Ertaga", callback_data=f"snz:{rid}:1440"),
     ]])
@@ -286,7 +288,7 @@ async def cb_delete(cb: CallbackQuery, db: DB):
 
 
 def title_of(msg: Message) -> str:
-    """Xabarning birinchi qatoridan eslatma matnini oladi ("✅ Matn" -> "Matn")."""
+    """Xabarning birinchi qatoridan eslatma matnini oladi ("📌 Matn" -> "Matn")."""
     first = (msg.text or "").split("\n", 1)[0]
     return first.split(" ", 1)[1] if " " in first else first
 
