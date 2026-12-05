@@ -24,7 +24,9 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, Teleg
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
+import re
+
+from aiogram.types import (CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
 from db import DB
@@ -123,7 +125,7 @@ async def cmd_start(message: Message, state: FSMContext):
         "<i>Kommunal to'lov 3 kundan keyin</i>\n"
         "<i>ertaga soat 9da onamga qo'ng'iroq</i>\n"
         "<i>har kuni soat 8da dori</i>\n\n"
-        "/royxat — eslatmalarim · /yordam — ko'proq misol"
+        "Ro'yxat uchun <b>eslatmalarim</b> deb yozing."
     )
 
 
@@ -165,10 +167,29 @@ async def build_list(chat_id: int, db: DB) -> tuple[str, InlineKeyboardMarkup | 
             InlineKeyboardMarkup(inline_keyboard=kb))
 
 
+_LIST_WORDS = re.compile(r"^\s*(eslatmalar(im)?|ro'?yxat(im)?|ro.yxat(im)?)\s*[.!?]*\s*$", re.I)
+_HELP_WORDS = re.compile(r"^\s*(yordam|misollar?)\s*[.!?]*\s*$", re.I)
+
+
+def is_list_request(message: Message) -> bool:
+    return bool(message.text and _LIST_WORDS.match(message.text))
+
+
+def is_help_request(message: Message) -> bool:
+    return bool(message.text and _HELP_WORDS.match(message.text))
+
+
 @router.message(Command("royxat", "list"))
-async def cmd_list(message: Message, db: DB):
+@router.message(is_list_request)                 # "eslatmalarim" — har qanday holatda ishlaydi
+async def cmd_list(message: Message, db: DB, state: FSMContext):
+    await state.clear()
     text, kb = await build_list(message.chat.id, db)
     await message.answer(text, reply_markup=kb)
+
+
+@router.message(is_help_request)
+async def text_help(message: Message):
+    await message.answer("Misollar:\n" + EXAMPLES)
 
 
 # ---------------- Savol-javob holatlari ----------------
@@ -199,7 +220,7 @@ async def got_text(message: Message, state: FSMContext, db: DB):
 @router.message(StateFilter(None), F.text)
 async def free_text(message: Message, state: FSMContext, db: DB):
     if message.text.startswith("/"):
-        await message.answer("Bunday buyruq yo'q. /yordam")
+        await message.answer("Bunday buyruq yo'q.")
         return
     await handle_free_text(message, state, db)
 
@@ -258,7 +279,7 @@ def title_of(msg: Message) -> str:
 async def cb_delete_group(cb: CallbackQuery, db: DB):
     grp = int(cb.data.split(":")[1])
     n = await db.delete_group(grp, cb.message.chat.id)
-    await cb.answer("🗑 Eslatmani o'chirish" if n else "Allaqachon yuborilgan yoki o'chirilgan")
+    await cb.answer("🗑 Bekor qilindi" if n else "Allaqachon yuborilgan yoki o'chirilgan")
     if n:
         await cb.message.edit_text(f"🗑 <s>{html.escape(title_of(cb.message))}</s>")
     else:
@@ -330,12 +351,7 @@ async def main():
                 return await handler(event, data)
 
     dp.include_router(router)
-    await bot.set_my_commands([
-        BotCommand(command="yangi", description="Yangi eslatma"),
-        BotCommand(command="royxat", description="Eslatmalar ro'yxati"),
-        BotCommand(command="bekor", description="Bekor qilish"),
-        BotCommand(command="yordam", description="Qanday yozish kerak"),
-    ])
+    await bot.delete_my_commands()               # "Menu" tugmasi va buyruqlar ro'yxati ko'rinmasin
     task = asyncio.create_task(scheduler(bot, db))
     try:
         await bot.delete_webhook(drop_pending_updates=False)

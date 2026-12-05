@@ -86,7 +86,8 @@ RE_DAY_OF_MONTH = re.compile(r"\b(\d{1,2})(?:\s*-?\s*sana\w*|\s*-?\s*kunlar(?:da
 RE_DAYWORD = re.compile(r"\b(ertadan keyin|bugun|ertasiga|ertaga|indinga|indin)\w*", F)
 RE_WEEKDAY = re.compile(rf"\b(har\s+)?({_WD})(?:\s+kuni\w*|ga|da|dagi)?\b", F)
 RE_FILLER = re.compile(
-    r"\b(eslatib\s+qo'y\w*|eslatib\s+tur\w*|eslatib\s+yubor\w*|eslat\w*|menga|iltimos|deb)\b", F)
+    r"\b(eslatib\s+qo'y\w*|eslatib\s+tur\w*|eslatib\s+yubor\w*|"
+    r"eslat(?:ing(?:iz)?|gin|sang(?:iz)?|asan\w*|arsan\w*)?|menga|iltimos|deb)\b", F)
 
 DEFAULT_HOUR = 9  # sana aytilib, soat aytilmasa
 
