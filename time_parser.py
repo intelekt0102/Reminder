@@ -59,11 +59,18 @@ RE_REPEAT = re.compile(r"\bhar\s*(kuni|kun|hafta|oy|yil)\w*", F)
 RE_REPEAT_PERIOD = re.compile(rf"\bhar\s+(?=(?:{_PERIOD}))", F)   # "har ertalab"
 RE_REL = re.compile(
     rf"\b((?:{_NUM}\s*{_UNIT}\s+)*{_NUM}\s*{_UNIT})(?:dan|tan|lardan)?\s*"
-    r"(?:keyin|so'ng|song|o'tib|otib|o'tgach)\b", F)
+    r"(?:keyin|so'ng|song|o'tib|otib|o'tgach|ichida)\b", F)
+_REL_ITEM = rf"(?:{_NUM}\s*{_UNIT}\s+)*{_NUM}(?:\s*{_UNIT})?"
+_SEP = r"\s*(?:,|\bva\b|\bhamda\b)\s*"
+# "3, 7, 14 va 30 kundan keyin", "10 daqiqa, 1 soat va 1 kundan keyin"
+RE_REL_LIST = re.compile(
+    rf"\b((?:{_REL_ITEM}{_SEP})+{_NUM}\s*{_UNIT})(?:dan|tan|lardan)?\s*"
+    r"(?:keyin|so'ng|song|o'tib|otib|o'tgach|ichida)\b", F)
 RE_REL_PAIR = re.compile(rf"({_NUM})\s*({_UNIT})", F)
-RE_YARIM_UNIT = re.compile(rf"\byarim\s*({_UNIT})(?:dan)?\s*(?:keyin|so'ng|o'tib)\b", F)
+RE_YARIM_UNIT = re.compile(rf"\byarim\s*({_UNIT})(?:dan)?\s*(?:keyin|so'ng|o'tib|ichida)\b", F)
 RE_TIME_SOAT = re.compile(
     r"\bsoat\s*(\d{1,2})(?:[:.](\d{2}))?(\s+yarim\w*)?(?:\s*-?\s*(?:da|ga|larda|lar))?\b", F)
+RE_TIME_SOATLAR = re.compile(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*-?\s*soatlar(?:da|ga|i)\b", F)
 RE_TIME_BARE = re.compile(r"\b(\d{1,2}):(\d{2})(?:\s*-?\s*(?:da|ga|larda))?\b", F)
 RE_TIME_EXTRA = re.compile(r"(?:\bva\b|,)\s*(\d{1,2})(?:[:.](\d{2}))?\s*-?\s*(?:da|ga)\b", F)
 RE_PERIOD_NUM = re.compile(
@@ -73,7 +80,7 @@ RE_DATE_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
 RE_DATE_TXT = re.compile(rf"\b(\d{{1,2}})\s*[-–]?\s*({_MON})\w*(?:\s+(\d{{4}})(?:\s*-?\s*yil\w*)?)?", F)
 RE_DATE_TXT2 = re.compile(rf"\b({_MON})\s+(\d{{1,2}})\b(?:\s*-?\s*(?:da|ga|kuni))?", F)
 RE_DATE_NUM = re.compile(r"\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\b(?:\s*-?\s*(?:da|ga))?")
-RE_DAY_OF_MONTH = re.compile(r"\b(\d{1,2})\s*-?\s*sana\w*", F)
+RE_DAY_OF_MONTH = re.compile(r"\b(\d{1,2})(?:\s*-?\s*sana\w*|\s*-?\s*kunlar(?:da|i\w*)|-kuni\w*)", F)
 RE_DAYWORD = re.compile(r"\b(ertadan keyin|bugun|ertasiga|ertaga|indinga|indin)\w*", F)
 RE_WEEKDAY = re.compile(rf"\b(har\s+)?({_WD})(?:\s+kuni\w*|ga|da|dagi)?\b", F)
 RE_FILLER = re.compile(
@@ -144,6 +151,20 @@ def _rel_delta(now: datetime, expr: str) -> tuple[datetime, bool]:
     return dt, has_day_unit
 
 
+def _expand_rel_list(expr: str) -> list[str]:
+    """ "3, 7 va 14 kun" -> ["3 kun", "7 kun", "14 kun"]; birligi yo'q songa o'ngdagi birlik beriladi."""
+    items = [i for i in re.split(_SEP, expr, flags=F) if i.strip()]
+    out, carry = [], None
+    for item in reversed(items):
+        pairs = RE_REL_PAIR.findall(item)
+        if pairs:
+            carry = pairs[-1][1]
+            out.append(item)
+        elif carry:
+            out.append(f"{item} {carry}")
+    return out[::-1]
+
+
 def _adjust_hour(hour: int, period: str | None) -> int:
     if period is None or hour >= 12:
         return hour
@@ -185,7 +206,8 @@ def parse(text: str, now: datetime) -> ParseResult | None:
         repeat = "daily"
 
     # --- Nisbiy vaqtlar ---
-    rels = [m.group(1) for m in find_all(RE_REL)]
+    rels = [r for m in find_all(RE_REL_LIST) for r in _expand_rel_list(m.group(1))]
+    rels += [m.group(1) for m in find_all(RE_REL)]
     rels += ["yarim " + m.group(1) for m in find_all(RE_YARIM_UNIT)]
 
     # --- Soatlar: (soat, daqiqa, aniq_24_soat_formatmi) ---
@@ -193,6 +215,8 @@ def parse(text: str, now: datetime) -> ParseResult | None:
     for m in find_all(RE_TIME_SOAT):
         raw_times.append((int(m.group(1)), 30 if m.group(3) else int(m.group(2) or 0),
                           m.group(1).startswith("0")))
+    for m in find_all(RE_TIME_SOATLAR):
+        raw_times.append((int(m.group(1)), int(m.group(2) or 0), m.group(1).startswith("0")))
     for m in find_all(RE_TIME_BARE):
         raw_times.append((int(m.group(1)), int(m.group(2)), m.group(1).startswith("0")))
 
