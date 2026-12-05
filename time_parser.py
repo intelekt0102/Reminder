@@ -509,7 +509,7 @@ def parse(text: str, now: datetime) -> ParseResult | None:
         mo = int(m.group(2))
         if (mo == 0 or mo > 12) and free(*m.span()):
             spans.append(m.span())
-            raw_times.append((int(m.group(1)), mo, False))
+            raw_times.append((int(m.group(1)), mo, True))   # "02.00da" = 02:00 (aynan yozilgandek)
 
     periods += [m.group(1).lower() for m in find_all(RE_PERIOD)]
 
@@ -643,8 +643,10 @@ def parse(text: str, now: datetime) -> ParseResult | None:
                     target = date(w.year, d.month, min(d.day, calendar.monthrange(w.year, d.month)[1]))
                     whens += [at(target, t) for t in day_times]
             elif day_unit and "yil" in units:
-                month_match = re.search(rf"\b({_MON})\b", s, F)
+                month_match = next((mm for mm in re.finditer(rf"\b({_MON})(?:da|ga|ning|i|oyi\w*)?\b", s, F)
+                                    if free(*mm.span())), None)
                 if month_match:
+                    spans.append(month_match.span())           # "Mart" matnda qolmasin
                     target = date(w.year, MONTHS[month_match.group(1).lower()], 1)
                     whens += [at(target, t) for t in day_times]
                 elif times:
