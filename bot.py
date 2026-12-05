@@ -83,7 +83,7 @@ def now() -> datetime:
 # ---------------- Klaviaturalar ----------------
 def kb_saved(grp: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🗑 Eslatmani o'chirish", callback_data=f"delg:{grp}"),
+        InlineKeyboardButton(text="🗑 Eslatmani bekor qilish", callback_data=f"delg:{grp}"),
     ]])
 
 
