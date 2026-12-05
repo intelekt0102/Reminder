@@ -170,7 +170,9 @@ _REPLACEMENTS: list[tuple[str, object]] = [
     (r"\b(?:ertga|ertag)\b", "ertaga"),
     (r"\berta\b(?=\s+(?:soat|\d|ertalab|kechqurun|tushda|kechki|tushdan))", "ertaga"),
     (r"\b(?:indiga|indinda)\b", "indinga"),
-    (r"\b(?:keyingi|ertasi|kelasi|kelgusi)\s+kun(?:i|ga|da)?\b", "ertaga"),
+    # "kelasi kuni/hafta/oy/yil" = aynan 1 kun/hafta/oy/yildan keyin ("kelasi hafta seshanba" bundan mustasno)
+    (rf"\b(?:keyingi|kelasi|kelgusi|kelayotgan)\s+(kun|hafta|oy|yil)\w*+(?!\s+(?:{_WDS})\b)", r"1 \1dan keyin"),
+    (r"\bertasi\s+kun(?:i|ga|da)?\b", "ertaga"),
     (r"\bkech\s+soat\b", "kechqurun soat"),
     (r"\btushki\b", "tushda"), (r"\b(?:abet|obed)(?:da)?\b", "tushda"),
     (r"\bertalabki\b", "ertalab"), (r"\bkechqurungi\b", "kechqurun"),
@@ -564,7 +566,8 @@ def parse(text: str, now: datetime) -> ParseResult | None:
             repeat = "weekly"
 
     # "ertaga 9da", "har kuni 8 va 20da" — kun so'zidan keyingi yolg'iz son
-    if not raw_times and not rels and spans:
+    if not raw_times and spans and (not rels or all(
+            u.lower() in ("kun", "hafta", "oy", "yil") for r in rels for _, u in RE_REL_PAIR.findall(r))):
         for a, b in sorted(spans):
             m = RE_TIME_ADJ.match(s, b)
             if m and int(m.group(1)) <= 23 and free(m.start(1), m.end()):
@@ -574,7 +577,8 @@ def parse(text: str, now: datetime) -> ParseResult | None:
                     raw_times.append((int(m2.group(1)), int(m2.group(2) or 0), False))
                 break
 
-    if not raw_times and not rels and (offsets or weekdays or dates or doms or next_week):
+    rel_day = any(u.lower() in ("kun", "hafta", "oy", "yil") for r in rels for _, u in RE_REL_PAIR.findall(r))
+    if not raw_times and (not rels or rel_day) and (offsets or weekdays or dates or doms or next_week or rel_day):
         for m in find_all(RE_TIME_DAGA):
             if int(m.group(1)) <= 23:
                 raw_times.append((int(m.group(1)), int(m.group(2) or 0), False))
