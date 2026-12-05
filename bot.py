@@ -166,6 +166,7 @@ async def cmd_help(message: Message):
 
 
 @router.message(Command("bekor", "cancel"))
+@router.message(F.text.lower().in_({"bekor", "bekor qilish", "otmena", "отмена"}))
 async def cmd_cancel(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("Bekor qilindi.")
@@ -224,17 +225,29 @@ async def text_help(message: Message):
 
 
 # ---------------- Savol-javob holatlari ----------------
+_ANSWER_WORDS = {"bo'lsin", "bo'ladi", "mayli", "iltimos", "ok", "okey", "xo'p", "ha", "qil", "qo'y", "kerak",
+                 "unda", "shunda", "edi", "ham", "endi", "qilib", "qo'ying", "qiling", "rahmat", "eslat"}
+
+
+def is_new_reminder(rest: str) -> bool:
+    """Vaqt so'ralganda kelgan xabarda javob so'zlaridan boshqa matn bo'lsa — bu yangi eslatma."""
+    words = [w.strip(".,!?").lower().replace("’", "'").replace("‘", "'") for w in rest.split()]
+    return any(w and w not in _ANSWER_WORDS for w in words)
+
+
 @router.message(Form.waiting_time, F.text)
 async def got_time(message: Message, state: FSMContext, db: DB):
     r = await understand(message.text)
     if r is None or not (r.whens or r.past):
-        await message.answer("🤔 Tushunmadim. Qachon?\n" + WHEN_HINT)
+        data = await state.get_data()
+        await message.answer(f"🤔 Tushunmadim. «{esc(data.get('text', ''))}» qachon?\n" + WHEN_HINT +
+                             "\n\nBoshqa eslatma yozmoqchi bo'lsangiz: <b>bekor</b>")
         return
     if r.past:
         await message.answer("⚠️ Bu vaqt o'tib ketgan. Qachon?\n" + WHEN_HINT)
         return
     data = await state.get_data()
-    if len(r.text.split()) >= 2:                  # javob emas, o'z matni bor yangi eslatma
+    if is_new_reminder(r.text):                   # javob emas, o'z matni bor yangi eslatma
         await state.clear()
         await message.answer(f"ℹ️ Oldingi «{esc(data['text'])}» eslatmasi vaqti aytilmagani uchun saqlanmadi.")
         await save_and_confirm(message, db, state, r.text, r.whens, r.repeat, r.skipped)

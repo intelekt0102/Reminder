@@ -170,7 +170,7 @@ _REPLACEMENTS: list[tuple[str, object]] = [
     (r"\b(?:ertga|ertag)\b", "ertaga"),
     (r"\berta\b(?=\s+(?:soat|\d|ertalab|kechqurun|tushda|kechki|tushdan))", "ertaga"),
     (r"\b(?:indiga|indinda)\b", "indinga"),
-    (r"\b(?:keyingi|ertasi)\s+kun(?:i|ga|da)?\b", "ertaga"),
+    (r"\b(?:keyingi|ertasi|kelasi|kelgusi)\s+kun(?:i|ga|da)?\b", "ertaga"),
     (r"\bkech\s+soat\b", "kechqurun soat"),
     (r"\btushki\b", "tushda"), (r"\b(?:abet|obed)(?:da)?\b", "tushda"),
     (r"\bertalabki\b", "ertalab"), (r"\bkechqurungi\b", "kechqurun"),
@@ -253,6 +253,17 @@ _SFX = (r"(?:\s*-?\s*(?:da|ga|larda|lar|(?:lar)?dan\s+(?:keyin|so'ng)|"
 RE_TIME_SOAT = re.compile(rf"\bsoat\s*(\d{{1,2}})(?:[:.](\d{{2}}))?(\s+yarim\w*)?{_SFX}\b", F)
 RE_TIME_SOATLAR = re.compile(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*-?\s*soatlar(?:da|ga|i)\b", F)
 RE_PERIOD_NUM = re.compile(rf"\b({_PERIOD})\s+(\d{{1,2}})(?:[:.](\d{{2}}))?(\s+yarim\w*)?\s*-?\s*(?:da|ga|larda)\b", F)
+_MONTH_ANY = "(?:" + "|".join(MONTHS) + ")"
+# Sana oraliqlari — boshlanish sanasi olinadi
+RE_DATE_RANGE_TXT = re.compile(      # "10-dekabrdan 15-dekabrgacha", "10 dan 15 gacha dekabr"
+    rf"\b(\d{{1,2}})\s*-?\s*(?:({_MON})\w*?)?\s*-?\s*dan\s+\d{{1,2}}\s*-?\s*(?:({_MON})\w*?)?\s*-?\s*gacha\b(?:\s+({_MON})\w*)?", F)
+RE_DATE_RANGE_MON = re.compile(      # "dekabrning 10dan 15gacha"
+    rf"\b({_MON})\w*\s+(\d{{1,2}})\s*-?\s*dan\s+\d{{1,2}}\s*-?\s*gacha\b", F)
+RE_DATE_RANGE_NUM = re.compile(      # "10.12 dan 15.12 gacha"
+    r"(?<![\d.:/+\-])\b(\d{1,2})[./](\d{2})(?:[./](\d{4}))?\s*-?\s*dan\s+\d{1,2}[./]\d{2}(?:[./]\d{4})?\s*-?\s*gacha\b", F)
+RE_TIME_RANGE = re.compile(      # "10dan 11gacha", "9:30 dan 11 gacha" — boshlanish vaqti olinadi
+    rf"(?<![\d.:/+\-])\b([01]?\d|2[0-3])(?::(\d{{2}}))?\s*-?\s*dan\s+(?:soat\s+)?"
+    rf"(?:[01]?\d|2[0-3])(?::\d{{2}})?\s*-?\s*gacha\b(?!\s+(?:{_MON}))", F)
 RE_TIME_COLON = re.compile(r"\b(\d{1,2}):(\d{2})(?:\s*-?\s*(?:da|ga|larda))?\b", F)
 RE_TIME_YARIM = re.compile(r"\b(\d{1,2})\s+yarim(?:da|ga|larda)\b", F)
 RE_TIME_LARDA = re.compile(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*-?\s*lar(?:da|ga)\b", F)
@@ -444,6 +455,32 @@ def parse(text: str, now: datetime) -> ParseResult | None:
     rels += [m.group(1) for m in find_all(RE_REL)]
     rels += [m.group(1) for m in find_all(RE_REL_DA)]
 
+    # --- sana oraliqlari (vaqt oralig'i bilan adashmasligi uchun avval) ---
+    dates: list[tuple[date, bool]] = []
+    for m in RE_DATE_RANGE_MON.finditer(s):
+        if free(*m.span()):
+            try:
+                dates.append((date(now.year, MONTHS[m.group(1).lower()], int(m.group(2))), False))
+                spans.append(m.span())
+            except ValueError:
+                pass
+    for m in RE_DATE_RANGE_TXT.finditer(s):
+        mon = m.group(2) or m.group(3) or m.group(4)
+        if mon and free(*m.span()):
+            try:
+                dates.append((date(now.year, MONTHS[mon.lower()], int(m.group(1))), False))
+                spans.append(m.span())
+            except ValueError:
+                pass
+    for m in RE_DATE_RANGE_NUM.finditer(s):
+        if free(*m.span()):
+            try:
+                y = int(m.group(3)) if m.group(3) else now.year
+                dates.append((date(y, int(m.group(2)), int(m.group(1))), bool(m.group(3))))
+                spans.append(m.span())
+            except ValueError:
+                pass
+
     # --- soatlar: (soat, daqiqa, 24-soat formatda aniq yozilganmi) ---
     raw_times: list[tuple[int, int, bool]] = []
     periods: list[str] = []
@@ -455,6 +492,8 @@ def parse(text: str, now: datetime) -> ParseResult | None:
     for m in find_all(RE_PERIOD_NUM):
         periods.append(m.group(1).lower())
         raw_times.append((int(m.group(2)), 30 if m.group(4) else int(m.group(3) or 0), False))
+    for m in find_all(RE_TIME_RANGE):
+        raw_times.append((int(m.group(1)), int(m.group(2) or 0), m.group(2) is not None))
     for m in find_all(RE_TIME_COLON):
         raw_times.append((int(m.group(1)), int(m.group(2)), True))
     for m in find_all(RE_TIME_YARIM):
@@ -470,7 +509,6 @@ def parse(text: str, now: datetime) -> ParseResult | None:
     periods += [m.group(1).lower() for m in find_all(RE_PERIOD)]
 
     # --- sanalar: (sana, yili aniq aytilganmi) ---
-    dates: list[tuple[date, bool]] = []
     for rx in (RE_DATE_YFIRST, RE_DATE_ISO, RE_DATE_DASH, RE_DATE_TXT, RE_DATE_TXT2, RE_DATE_NUM):
         for m in rx.finditer(s):
             if not free(*m.span()):
