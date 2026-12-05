@@ -283,10 +283,13 @@ RE_DATE_TXT = re.compile(rf"\b(\d{{1,2}})\s*[-–]?\s*({_MON})(\w*)(?:\s+(\d{{4}
 RE_DATE_TXT2 = re.compile(rf"\b({_MON})\w*\s+(\d{{1,2}})\b(?:\s*-?\s*(?:sana\w*|kuni\w*|si\w*|da|ga))?", F)
 RE_DATE_DASH = re.compile(r"\b(\d{1,2})-(\d{1,2})-(\d{4})(?!\d)(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
 RE_DATE_NUM = re.compile(r"(?<![\d.:/+\-])\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?![.,]?\d)(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
+RE_NEXT_MONTH = re.compile(
+    rf"\b{_NEXT}\s+({_MON})\w*?(?:da|ga|ning|i)?\b(?:\s+(\d{{1,2}})\b(?:\s*-?\s*(?:sana\w*|kuni\w*|da|ga))?"
+    rf"|\s*-?\s*(\d{{1,2}})\s*-?\s*(?:sana\w*|kuni\w*|si\w*))?", F)
 RE_NEXT = re.compile(rf"\b{_NEXT}\s+(hafta|oy|yil)\w*", F)
 RE_DAY_OF_MONTH = re.compile(r"\b(\d{1,2})(?:\s*-?\s*sana\w*|\s*-?\s*kunlar(?:da|i\w*)|-kuni\w*|-si(?:da|ga)?\b)", F)
 RE_DAYWORD = re.compile(r"\b(ertadan keyin|bugun|ertasiga|ertaga|indinga|indin)\w*|\b(kecha)\b", F)
-RE_WEEKDAY = re.compile(rf"\b(har\s+)?(?:{_NEXT}\s+)?({_WD})(?:\s+kuni\w*|ga|da|dan|dagi|si|sida|lari)?\b", F)
+RE_WEEKDAY = re.compile(rf"\b(har\s+)?({_NEXT}\s+)?({_WD})(?:\s+kuni\w*|ga|da|dan|dagi|si|sida|lari)?\b", F)
 
 RE_FILLER = re.compile(
     r"\b(eslatib\s+qo'y\w*|eslatib\s+tur\w*|eslatib\s+yubor\w*|"
@@ -510,6 +513,17 @@ def parse(text: str, now: datetime) -> ParseResult | None:
 
     periods += [m.group(1).lower() for m in find_all(RE_PERIOD)]
 
+    for m in RE_NEXT_MONTH.finditer(s):
+        if free(*m.span()):
+            mo = MONTHS[m.group(1).lower()]
+            day = int(m.group(2) or m.group(3) or 1)
+            y = now.year if mo > now.month else now.year + 1
+            try:
+                dates.append((date(y, mo, day), True))
+                spans.append(m.span())
+            except ValueError:
+                pass
+
     # --- sanalar: (sana, yili aniq aytilganmi) ---
     for rx in (RE_DATE_YFIRST, RE_DATE_ISO, RE_DATE_DASH, RE_DATE_TXT, RE_DATE_TXT2, RE_DATE_NUM):
         for m in rx.finditer(s):
@@ -556,12 +570,15 @@ def parse(text: str, now: datetime) -> ParseResult | None:
     doms = [int(m.group(1)) for m in find_all(RE_DAY_OF_MONTH) if 1 <= int(m.group(1)) <= 31] if not dates else []
     offsets = [DAYWORDS[(m.group(1) or m.group(2)).lower()] for m in find_all(RE_DAYWORD)]
     weekdays: list[int] = []
+    strict_wd: set[int] = set()
     for m in RE_WEEKDAY.finditer(s):
-        wd = WEEKDAYS[m.group(2).lower()]
+        wd = WEEKDAYS[m.group(3).lower()]
         if wd in weekdays or not free(*m.span()):  # "har juma ... juma namozi"
             continue
         spans.append(m.span())
         weekdays.append(wd)
+        if m.group(2) or strict_wd:               # "kelasi yakshanba", "kelasi shanba va yakshanba"
+            strict_wd.add(wd)                     # — bugun bo'lsa ham keyingisi
         if m.group(1) and repeat is None:
             repeat = "weekly"
 
@@ -641,7 +658,7 @@ def parse(text: str, now: datetime) -> ParseResult | None:
                     w = at(monday_next + timedelta(days=wd), t)
                 else:
                     w = at(now.date() + timedelta(days=(wd - now.weekday()) % 7), t)
-                    if w <= now:
+                    if w <= now or (wd in strict_wd and w.date() == now.date()):
                         w += timedelta(weeks=1)
                 whens.append(w)
             if next_week and not weekdays:
