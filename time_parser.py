@@ -268,6 +268,7 @@ RE_DATE_YFIRST = re.compile(rf"\b(\d{{4}})\s*-?\s*(?:yil\w*)?\s+(\d{{1,2}})\s*-?
 RE_DATE_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
 RE_DATE_TXT = re.compile(rf"\b(\d{{1,2}})\s*[-–]?\s*({_MON})(\w*)(?:\s+(\d{{4}})(?:\s*-?\s*yil\w*)?)?(?:\s+kuni\w*)?", F)
 RE_DATE_TXT2 = re.compile(rf"\b({_MON})\w*\s+(\d{{1,2}})\b(?:\s*-?\s*(?:sana\w*|kuni\w*|si\w*|da|ga))?", F)
+RE_DATE_DASH = re.compile(r"\b(\d{1,2})-(\d{1,2})-(\d{4})\b(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
 RE_DATE_NUM = re.compile(r"\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\b(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
 RE_NEXT = re.compile(rf"\b{_NEXT}\s+(hafta|oy|yil)\w*", F)
 RE_DAY_OF_MONTH = re.compile(r"\b(\d{1,2})(?:\s*-?\s*sana\w*|\s*-?\s*kunlar(?:da|i\w*)|-kuni\w*|-si(?:da|ga)?\b)", F)
@@ -470,7 +471,7 @@ def parse(text: str, now: datetime) -> ParseResult | None:
 
     # --- sanalar: (sana, yili aniq aytilganmi) ---
     dates: list[tuple[date, bool]] = []
-    for rx in (RE_DATE_YFIRST, RE_DATE_ISO, RE_DATE_TXT, RE_DATE_TXT2, RE_DATE_NUM):
+    for rx in (RE_DATE_YFIRST, RE_DATE_ISO, RE_DATE_DASH, RE_DATE_TXT, RE_DATE_TXT2, RE_DATE_NUM):
         for m in rx.finditer(s):
             if not free(*m.span()):
                 continue
