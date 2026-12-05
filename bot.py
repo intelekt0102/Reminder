@@ -314,7 +314,7 @@ async def scheduler(bot: Bot, db: DB):
                 note = f"\n<i>kechikdi: {short_when(when, now())} edi</i>" if late else ""
                 try:
                     await bot.send_message(
-                        r["chat_id"], f"🔔 <b>{html.escape(r['text'])}</b>{note}",
+                        r["chat_id"], f"🔔 <b>{html.escape(r['text'])}</b>{note} <i>(yana eslatilsinmi??)</i>",
                         reply_markup=kb_alert(r["id"]))
                 except TelegramRetryAfter as e:
                     await asyncio.sleep(e.retry_after)
