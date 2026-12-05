@@ -130,7 +130,7 @@ async def save_and_confirm(message: Message, db: DB, state: FSMContext,
     grp = await db.add_many(message.chat.id, text, future, repeat)
     await state.clear()
     warn = f"\n<i>{skipped} ta vaqt o'tib ketgan, qo'shilmadi</i>" if skipped else ""
-    await message.answer(f"✅ <b>{esc(text)}</b>\n{when_lines(future, repeat)}{warn}",
+    await message.answer(f"📌 <b>{esc(text)}</b>\n{when_lines(future, repeat)}{warn}",
                          reply_markup=kb_saved(grp))
 
 
@@ -318,7 +318,7 @@ async def cb_snooze(cb: CallbackQuery, db: DB):
     when = (now() + timedelta(minutes=int(minutes))).replace(second=0, microsecond=0)
     await db.add(cb.message.chat.id, text, when, None)   # bir martalik nusxa
     await cb.answer("⏰ Keyinga surildi")
-    await cb.message.edit_text(f"🔔 <b>{esc(text)}</b>\n⏰ <i>{short_when(when, now())}</i>")
+    await cb.message.edit_text(f"📣 <b>{esc(text)}</b>\n⏰ <i>{short_when(when, now())}</i>")
 
 
 # ---------------- Fon jarayoni: eslatmalarni yuborish ----------------
@@ -332,7 +332,7 @@ async def scheduler(bot: Bot, db: DB):
                 note = f"\n<i>kechikdi: {short_when(when, now())} edi</i>" if late else ""
                 try:
                     await bot.send_message(
-                        r["chat_id"], f"🔔 <b>{esc(r['text'])}</b>{note}",
+                        r["chat_id"], f"📣 <b>{esc(r['text'])}</b>{note}",
                         reply_markup=kb_alert(r["id"]))
                 except TelegramRetryAfter as e:
                     await asyncio.sleep(e.retry_after)
