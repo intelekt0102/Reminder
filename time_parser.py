@@ -170,6 +170,7 @@ _REPLACEMENTS: list[tuple[str, object]] = [
     (r"\b(?:ertga|ertag)\b", "ertaga"),
     (r"\berta\b(?=\s+(?:soat|\d|ertalab|kechqurun|tushda|kechki|tushdan))", "ertaga"),
     (r"\b(?:indiga|indinda)\b", "indinga"),
+    (r"\b(?:keyingi|ertasi)\s+kun(?:i|ga|da)?\b", "ertaga"),
     (r"\bkech\s+soat\b", "kechqurun soat"),
     (r"\btushki\b", "tushda"), (r"\b(?:abet|obed)(?:da)?\b", "tushda"),
     (r"\bertalabki\b", "ertalab"), (r"\bkechqurungi\b", "kechqurun"),
@@ -267,7 +268,7 @@ RE_DATE_YFIRST = re.compile(rf"\b(\d{{4}})\s*-?\s*(?:yil\w*)?\s+(\d{{1,2}})\s*-?
 RE_DATE_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
 RE_DATE_TXT = re.compile(rf"\b(\d{{1,2}})\s*[-–]?\s*({_MON})(\w*)(?:\s+(\d{{4}})(?:\s*-?\s*yil\w*)?)?(?:\s+kuni\w*)?", F)
 RE_DATE_TXT2 = re.compile(rf"\b({_MON})\w*\s+(\d{{1,2}})\b(?:\s*-?\s*(?:sana\w*|kuni\w*|si\w*|da|ga))?", F)
-RE_DATE_NUM = re.compile(r"\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\b(?:\s*-?\s*(?:da|ga))?")
+RE_DATE_NUM = re.compile(r"\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\b(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
 RE_NEXT = re.compile(rf"\b{_NEXT}\s+(hafta|oy|yil)\w*", F)
 RE_DAY_OF_MONTH = re.compile(r"\b(\d{1,2})(?:\s*-?\s*sana\w*|\s*-?\s*kunlar(?:da|i\w*)|-kuni\w*|-si(?:da|ga)?\b)", F)
 RE_DAYWORD = re.compile(r"\b(ertadan keyin|bugun|ertasiga|ertaga|indinga|indin)\w*|\b(kecha)\b", F)

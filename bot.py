@@ -234,12 +234,22 @@ async def got_time(message: Message, state: FSMContext, db: DB):
         await message.answer("⚠️ Bu vaqt o'tib ketgan. Qachon?\n" + WHEN_HINT)
         return
     data = await state.get_data()
+    if len(r.text.split()) >= 2:                  # javob emas, o'z matni bor yangi eslatma
+        await state.clear()
+        await message.answer(f"ℹ️ Oldingi «{esc(data['text'])}» eslatmasi vaqti aytilmagani uchun saqlanmadi.")
+        await save_and_confirm(message, db, state, r.text, r.whens, r.repeat, r.skipped)
+        return
     await save_and_confirm(message, db, state, data["text"], r.whens, r.repeat, r.skipped)
 
 
 @router.message(Form.waiting_text, F.text)
 async def got_text(message: Message, state: FSMContext, db: DB):
     data = await state.get_data()
+    r = parse(message.text, now())
+    if data.get("whens") and r and r.whens and r.text:   # o'z vaqti va matni bor yangi eslatma
+        await state.clear()
+        await handle_free_text(message, state, db)
+        return
     if data.get("whens"):
         whens = [datetime.fromisoformat(w) for w in data["whens"]]
         await save_and_confirm(message, db, state, clean_text(message.text), whens, data.get("repeat"))
