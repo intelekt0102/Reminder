@@ -12,13 +12,22 @@ Oddiy o'zbekcha yozilgan xabarlarni tushunadi va vaqti kelganda eslatadi.
 | `Sura yodladim, 3 kundan keyin, 7 kundan keyin va 14 kundan keyin eslat` | 3 ta eslatma qo'yadi |
 | `har kuni soat 8 va 20da dori` | Har kuni 2 marta eslatadi |
 
-Tushunadigan vaqt iboralari: `10 daqiqadan keyin`, `yarim soatdan keyin`, `1 soat 30 daqiqadan keyin`,
-`3 kundan keyin`, `1 haftadan keyin`, `1 oydan keyin`, `bugun / ertaga / indinga`, `dushanba … yakshanba`,
-`15-dekabr`, `25.12`, `2027-01-15`, `soat 9da`, `14:30`, `ertalab / tushda / tushdan keyin / kechqurun / kechasi`,
-`har kuni / har hafta / har oy / har dushanba / har ertalab`, `har oy 10-sanada`.
+Bot gaplarni ikki bosqichda tushunadi:
 
-Eslatib o'tish kerak: `soat 1`…`soat 6` kunduzi deb olinadi (`soat 3da` → 15:00). Tongni nazarda tutsangiz,
-`ertalab soat 6da` yoki `06:00` deb yozing.
+1. **Qoidalar** (bepul, tez, internetsiz). Ular quyidagilarni tushunadi:
+   - o'zbekcha, lotin va kirill yozuvida;
+   - asosiy ruscha iboralar: `через 2 часа`, `завтра в 9`, `каждый день`;
+   - shevadagi va xato yozilgan so'zlar: `kegin`, `kunnan`, `ertga`;
+   - so'z bilan yozilgan sonlar: `o'n ikkida`, `bir yarim soat`, `yettinchi dekabr`;
+   - bir nechta vaqt: `ertaga va indinga`, `3, 7 va 14 kundan keyin`, `soat 7, 13 va 19da`;
+   - takrorlanish: `har kuni`, `har 3 soatda`, `kun ora`, `ish kunlari`, `dam olish kunlari`, `kunda 3 marta`, `har oyning oxirida`;
+   - kun qismlari: `ertalab`, `tushlikdan keyin`, `ishdan keyin`, `uyqudan oldin`, `yarim tunda`.
+
+   `tests/test_parser.py` faylida 194 ta haqiqiy gap bor, hammasi to'g'ri ishlaydi.
+2. **Claude (ixtiyoriy).** `ANTHROPIC_API_KEY` qo'shilsa, qoidalar tushunmagan yoki shubhali gaplar Claude'ga yuboriladi. Masalan: `payshanbami jumami bir kuni`, `soat 12 da emas 13 da`. Kalit bo'lmasa, bot faqat qoidalar bilan ishlaydi va vaqtni tushunmasa "⏰ Qachon?" deb so'raydi.
+
+Eslatib o'tish kerak: `soat 1`…`soat 6` kunduzi deb olinadi (`soat 3da` → 15:00). Ikki nuqta bilan yozilgan vaqt esa
+aynan yozilganidek olinadi (`5:30` → 05:30).
 
 Eslatma kelganda tugmalar chiqadi: **✅ Bajarildi**, **⏰ 10 daq / 1 soat / Ertaga** (keyinga surish).
 
@@ -33,6 +42,7 @@ Buyruqlar: `/yangi`, `/royxat` (o'chirish tugmalari bilan), `/bekor`, `/yordam`.
 5. Bot servisining **Variables** bo'limiga qo'shing:
    - `BOT_TOKEN` = BotFather bergan token
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (Railway o'zi bog'laydi)
+   - `ANTHROPIC_API_KEY` = Claude kaliti (ixtiyoriy, [console.anthropic.com](https://console.anthropic.com) dan olinadi). Qoidalar tushunmagan gaplar uchungina ishlatiladi.
    - `ALLOWED_USERS` = sizning Telegram ID'ingiz (ixtiyoriy; [@userinfobot](https://t.me/userinfobot) dan bilib olasiz). Bo'sh qolsa, botdan hamma foydalana oladi.
 6. Deploy bo'lgach, botga `/start` yozing. Jadval (`reminders`) birinchi ishga tushishda o'zi yaratiladi.
 
@@ -50,7 +60,9 @@ python bot.py
 ## Fayllar
 
 - `bot.py` — Telegram handlerlar va eslatma yuboruvchi fon jarayoni
-- `time_parser.py` — o'zbekcha vaqt iboralarini tushunadigan parser
+- `time_parser.py` — vaqt iboralarini tushunadigan qoidalar
+- `ai.py` — ixtiyoriy Claude yordami
+- `tests/test_parser.py` — 194 ta gapdan iborat test (`python tests/test_parser.py`)
 - `db.py` — Postgres bilan ishlash (asyncpg)
 - `railway.json`, `Procfile`, `.python-version` — Railway sozlamalari
 
@@ -60,3 +72,4 @@ python bot.py
 |---|---|---|
 | `TZ_NAME` | `Asia/Tashkent` | Vaqt mintaqasi |
 | `CHECK_INTERVAL` | `20` | Necha soniyada bir bazani tekshirish |
+| `AI_MODEL` | `claude-haiku-5-5` | Claude modeli (kalit bo'lsa) |

@@ -14,6 +14,7 @@ import asyncio
 import html
 import logging
 import os
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -24,13 +25,12 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, Teleg
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-import re
-
 from aiogram.types import (CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
+import ai
 from db import DB
-from time_parser import clean_text, next_occurrence, parse, repeat_label, short_when
+from time_parser import ParseResult, clean_text, next_occurrence, parse, repeat_label, short_when
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("reminder-bot")
@@ -63,6 +63,10 @@ class Form(StatesGroup):
     waiting_time = State()   # "Qachon eslatay?"
 
 
+def esc(text: str) -> str:
+    return html.escape(text, quote=False)
+
+
 def now() -> datetime:
     return datetime.now(TZ)
 
@@ -74,7 +78,7 @@ def allowed(user_id: int | None) -> bool:
 # ---------------- Klaviaturalar ----------------
 def kb_saved(grp: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🗑 Eslatmani bekor qilish", callback_data=f"delg:{grp}"),
+        InlineKeyboardButton(text="🗑 Bekor qilish", callback_data=f"delg:{grp}"),
     ]])
 
 
@@ -92,6 +96,18 @@ def when_lines(whens: list[datetime], repeat: str | None) -> str:
         return f"🔁 {repeat_label(whens, repeat)}"
     n = now()
     return "\n".join(f"🕐 {short_when(w, n)}" for w in whens)
+
+
+# ---------------- Tushunish: avval qoidalar, kerak bo'lsa Claude ----------------
+async def understand(text: str) -> ParseResult | None:
+    r = parse(text, now())
+    unsure = r is None or (not r.whens and not r.past) or r.suspicious
+    if unsure and ai.enabled():
+        a = await ai.ai_parse(text, now())
+        if a and a.whens:
+            log.info("AI tushundi: %r -> %s %s", text, a.whens, a.repeat)
+            return a
+    return r
 
 
 # ---------------- Saqlash ----------------
@@ -112,7 +128,7 @@ async def save_and_confirm(message: Message, db: DB, state: FSMContext,
     grp = await db.add_many(message.chat.id, text, future, repeat)
     await state.clear()
     warn = f"\n<i>{skipped} ta vaqt o'tib ketgan, qo'shilmadi</i>" if skipped else ""
-    await message.answer(f"✅ <b>{html.escape(text)}</b>\n{when_lines(future, repeat)}{warn}",
+    await message.answer(f"✅ <b>{esc(text)}</b>\n{when_lines(future, repeat)}{warn}",
                          reply_markup=kb_saved(grp))
 
 
@@ -160,7 +176,7 @@ async def build_list(chat_id: int, db: DB) -> tuple[str, InlineKeyboardMarkup | 
     for i, r in enumerate(rows, 1):
         when = r["remind_at"].astimezone(TZ)
         label = f"🔁 {repeat_label([when], r['repeat'])}" if r["repeat"] else short_when(when, n)
-        lines.append(f"{i}. {html.escape(r['text'])} — <i>{label}</i>")
+        lines.append(f"{i}. {esc(r['text'])} — <i>{label}</i>")
         buttons.append(InlineKeyboardButton(text=f"🗑 {i}", callback_data=f"del:{r['id']}"))
     kb = [buttons[i:i + 5] for i in range(0, len(buttons), 5)]
     return (f"<b>{LIST_HEADER}</b>\n\n" + "\n".join(lines),
@@ -195,7 +211,7 @@ async def text_help(message: Message):
 # ---------------- Savol-javob holatlari ----------------
 @router.message(Form.waiting_time, F.text)
 async def got_time(message: Message, state: FSMContext, db: DB):
-    r = parse(message.text, now())
+    r = await understand(message.text)
     if r is None or not (r.whens or r.past):
         await message.answer("🤔 Tushunmadim. Qachon?\n" + WHEN_HINT)
         return
@@ -226,7 +242,7 @@ async def free_text(message: Message, state: FSMContext, db: DB):
 
 
 async def handle_free_text(message: Message, state: FSMContext, db: DB):
-    r = parse(message.text, now())
+    r = await understand(message.text)
 
     if r is None or not (r.whens or r.past):     # vaqt yo'q -> so'raymiz
         await state.set_state(Form.waiting_time)
@@ -266,7 +282,7 @@ async def cb_delete(cb: CallbackQuery, db: DB):
         except TelegramBadRequest:
             pass   # "message is not modified" — ro'yxat o'zgarmagan
     elif ok:
-        await cb.message.edit_text(f"🗑 <s>{html.escape(title_of(cb.message))}</s>")
+        await cb.message.edit_text(f"🗑 <s>{esc(title_of(cb.message))}</s>")
 
 
 def title_of(msg: Message) -> str:
@@ -281,7 +297,7 @@ async def cb_delete_group(cb: CallbackQuery, db: DB):
     n = await db.delete_group(grp, cb.message.chat.id)
     await cb.answer("🗑 Bekor qilindi" if n else "Allaqachon yuborilgan yoki o'chirilgan")
     if n:
-        await cb.message.edit_text(f"🗑 <s>{html.escape(title_of(cb.message))}</s>")
+        await cb.message.edit_text(f"🗑 <s>{esc(title_of(cb.message))}</s>")
     else:
         await cb.message.edit_reply_markup(reply_markup=None)
 
@@ -289,7 +305,7 @@ async def cb_delete_group(cb: CallbackQuery, db: DB):
 @router.callback_query(F.data.startswith("done:"))
 async def cb_done(cb: CallbackQuery):
     await cb.answer("Barakalla! ✅")
-    await cb.message.edit_text(f"✅ <s>{html.escape(title_of(cb.message))}</s>")
+    await cb.message.edit_text(f"✅ <s>{esc(title_of(cb.message))}</s>")
 
 
 @router.callback_query(F.data.startswith("snz:"))
@@ -300,7 +316,7 @@ async def cb_snooze(cb: CallbackQuery, db: DB):
     when = (now() + timedelta(minutes=int(minutes))).replace(second=0, microsecond=0)
     await db.add(cb.message.chat.id, text, when, None)   # bir martalik nusxa
     await cb.answer("⏰ Keyinga surildi")
-    await cb.message.edit_text(f"🔔 <b>{html.escape(text)}</b>\n⏰ <i>{short_when(when, now())}</i>")
+    await cb.message.edit_text(f"🔔 <b>{esc(text)}</b>\n⏰ <i>{short_when(when, now())}</i>")
 
 
 # ---------------- Fon jarayoni: eslatmalarni yuborish ----------------
@@ -314,7 +330,7 @@ async def scheduler(bot: Bot, db: DB):
                 note = f"\n<i>kechikdi: {short_when(when, now())} edi</i>" if late else ""
                 try:
                     await bot.send_message(
-                        r["chat_id"], f"🔔 <b>{html.escape(r['text'])}</b>{note}",
+                        r["chat_id"], f"🔔 <b>{esc(r['text'])}</b>{note}",
                         reply_markup=kb_alert(r["id"]))
                 except TelegramRetryAfter as e:
                     await asyncio.sleep(e.retry_after)
