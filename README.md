@@ -43,26 +43,29 @@ Buyruqlar: `/yangi`, `/royxat` (o'chirish tugmalari bilan), `/bekor`, `/yordam`.
    - `BOT_TOKEN` = BotFather bergan token
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (Railway o'zi bog'laydi)
    - `ANTHROPIC_API_KEY` = Claude kaliti (ixtiyoriy, [console.anthropic.com](https://console.anthropic.com) dan olinadi). Qoidalar tushunmagan gaplar uchungina ishlatiladi.
-   - `ADMIN_IDS` = sizning Telegram ID'ingiz (ixtiyoriy). Qo'shilsa, yangi foydalanuvchilar faqat sizning tasdig'ingiz bilan kiradi. Pastdagi "Admin tasdig'i" bo'limiga qarang.
+   - `ADMIN_IDS` = sizning Telegram ID'ingiz. Qo'shilsa, foydalanuvchilarni boshqarish va /broadcast imkoniyatlari ochiladi. Pastdagi "Admin imkoniyatlari" bo'limiga qarang.
    - `ALLOWED_USERS` = sizning Telegram ID'ingiz (ixtiyoriy; [@userinfobot](https://t.me/userinfobot) dan bilib olasiz). Bo'sh qolsa, botdan hamma foydalana oladi.
 6. Deploy bo'lgach, botga `/start` yozing. Jadval (`reminders`) birinchi ishga tushishda o'zi yaratiladi.
 
 Bot *worker* sifatida ishlaydi (polling), shuning uchun domen yoki port kerak emas.
 Bot qayta ishga tushsa ham eslatmalar yo'qolmaydi, chunki ular Postgres'da saqlanadi. O'chib turgan paytda vaqti o'tib ketgan eslatmalar bot yonishi bilan "kechikib yuborildi" belgisi bilan keladi.
 
-## Admin tasdig'i
+## Admin imkoniyatlari
 
-`ADMIN_IDS` ga Telegram ID'ingizni qo'ysangiz (bir nechta admin bo'lsa, vergul bilan), quyidagicha ishlaydi:
+Botdan hamma foydalana oladi: /start bosgan odam darhol ro'yxatga olinadi. `ADMIN_IDS` ga o'z Telegram ID'ingizni qo'ysangiz, quyidagi imkoniyatlar ochiladi:
 
-1. Yangi odam botga yozadi. Bot unga "So'rovingiz adminga yuborildi" deb javob beradi, sizga esa uning ismi, @username'i va ID'si bilan **✅ Qabul qilish / ❌ Rad etish** tugmalari keladi.
-2. Siz qabul qilsangiz, unga "✅ So'rovingiz qabul qilindi!" xabari boradi va u botdan foydalana boshlaydi. Rad etsangiz, unga bu haqda xabar boradi va bot unga boshqa javob bermaydi.
-3. Botga **foydalanuvchilar** deb yozsangiz, hamma foydalanuvchilar ro'yxati chiqadi: ⏳ kutayotganlar, ✅ qabul qilinganlar, ❌ rad etilganlar, 🚫 chiqarilganlar. Tugmalar orqali qabul qilish (✅), rad etish (❌), chiqarish (🚫) yoki qaytarish (♻️) mumkin.
-4. Chiqarilgan odamning barcha eslatmalari bazadan o'chiriladi.
+- **foydalanuvchilar** deb yozsangiz, ro'yxat chiqadi. Unda har bir odamning @username'i, username'i bo'lmasa ism-familiyasi ko'rsatiladi. Sahifada 20 kishi bo'ladi, sahifalar orasida ◀️ ▶️ tugmalari bilan o'tasiz.
+  - 🚫 **Chiqarish:** odam botdan foydalana olmaydi, bot unga javob bermaydi, eslatmalari o'chiriladi.
+  - ♻️ **Qaytarish:** odamga botdan foydalanish huquqi qaytariladi.
+- **`/broadcast matn`** yozsangiz, xabar hammaga yuboriladi. Avval "Nechta odamga yuboriladi, tasdiqlaysizmi?" degan savol chiqadi, siz tasdiqlaganingizdan keyingina yuboriladi.
+  - Rasm, video yoki fayl yubormoqchi bo'lsangiz, avval uni botga yuboring. Keyin o'sha xabarga **javob (reply)** qilib `/broadcast` deb yozing.
+  - Yuborish tugagach, natija chiqadi: nechta odamga yetib borgani va nechtasi botni bloklagani.
+- **statistika** deb yozsangiz, foydalanuvchilar soni, eslatmalar soni va baza hajmi (5 GB ning necha foizi band ekani) chiqadi. Baza 80% ga to'lsa, bot sizga o'zi ogohlantirish yuboradi.
+- Yangi odam qo'shilganda sizga "🆕 Yangi foydalanuvchi" xabari keladi, uning ostida 🚫 tugmasi bo'ladi. Bu xabarlar kerak bo'lmasa, Railway Variables'ga `NOTIFY_NEW_USERS=0` qo'shing.
 
 Bilish kerak bo'lgan narsalar:
-- Admin botga kamida bir marta /start bosgan bo'lishi kerak, aks holda Telegram botga sizga so'rov yuborishga ruxsat bermaydi.
-- `ALLOWED_USERS` dagi odamlar va tasdiqlash yoqilishidan oldin eslatma qo'ygan odamlar avtomatik qabul qilingan hisoblanadi.
-- Bot faqat shaxsiy chatda ishlaydi, guruhlarga javob bermaydi.
+- Admin botga bir marta /start bosgan bo'lishi kerak, aks holda Telegram botga sizga xabar yuborishga ruxsat bermaydi.
+- Bot faqat shaxsiy chatda ishlaydi.
 
 ## Kompyuterda sinash
 
@@ -77,7 +80,7 @@ python bot.py
 - `bot.py` — Telegram handlerlar va eslatma yuboruvchi fon jarayoni
 - `time_parser.py` — vaqt iboralarini tushunadigan qoidalar
 - `ai.py` — ixtiyoriy Claude yordami
-- `access.py` — admin tasdig'i va foydalanuvchilarni boshqarish
+- `access.py` — foydalanuvchilarni boshqarish va /broadcast
 - `tests/test_parser.py` — 194 ta gapdan iborat test (`python tests/test_parser.py`)
 - `db.py` — Postgres bilan ishlash (asyncpg)
 - `railway.json`, `Procfile`, `.python-version` — Railway sozlamalari
@@ -89,4 +92,7 @@ python bot.py
 | `TZ_NAME` | `Asia/Tashkent` | Vaqt mintaqasi |
 | `CHECK_INTERVAL` | `20` | Necha soniyada bir bazani tekshirish |
 | `KEEP_SENT_DAYS` | `2` | Yuborilgan eslatma necha kundan keyin bazadan o'chadi |
+| `MAX_ACTIVE_PER_USER` | `100` | Bir odamda bir vaqtda nechta eslatma bo'lishi mumkin |
+| `RATE_LIMIT_PER_MIN` | `20` | Bir odam daqiqasiga nechta xabar yubora oladi (spam himoyasi) |
+| `DB_VOLUME_GB` | `5` | Postgres hajmi (statistika va ogohlantirish uchun) |
 | `AI_MODEL` | `claude-haiku-5-5` | Claude modeli (kalit bo'lsa) |

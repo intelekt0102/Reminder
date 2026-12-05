@@ -158,3 +158,40 @@ class DB:
     async def update_profile(self, user_id: int, full_name: str, username: str | None):
         await self.pool.execute("UPDATE users SET full_name = $2, username = $3 WHERE user_id = $1",
                                 user_id, full_name, username)
+
+    async def register(self, user_id: int, full_name: str, username: str | None) -> bool:
+        """Yangi foydalanuvchini darhol ruxsat bilan yozadi. Yangi bo'lsa True."""
+        res = await self.pool.execute(
+            "INSERT INTO users (user_id, full_name, username, status) VALUES ($1, $2, $3, 'approved') "
+            "ON CONFLICT (user_id) DO NOTHING", user_id, full_name, username)
+        return res.endswith(" 1")
+
+    async def open_pending(self):
+        """Tasdiq kutayotganlarni ruxsat berilganga o'tkazadi (endi tasdiq shart emas)."""
+        await self.pool.execute("UPDATE users SET status = 'approved' WHERE status = 'pending'")
+
+    async def users_page(self, offset: int, limit: int):
+        return await self.pool.fetch(
+            "SELECT * FROM users ORDER BY created_at, user_id OFFSET $1 LIMIT $2", offset, limit)
+
+    async def users_count(self) -> tuple[int, int]:
+        row = await self.pool.fetchrow(
+            "SELECT count(*) FILTER (WHERE status = 'approved') AS active, "
+            "count(*) FILTER (WHERE status <> 'approved') AS blocked FROM users")
+        return row["active"], row["blocked"]
+
+    async def active_user_ids(self) -> list[int]:
+        rows = await self.pool.fetch("SELECT user_id FROM users WHERE status = 'approved'")
+        return [r["user_id"] for r in rows]
+
+    async def count_active(self, chat_id: int) -> int:
+        return await self.pool.fetchval(
+            "SELECT count(*) FROM reminders WHERE chat_id = $1 AND NOT sent", chat_id)
+
+    async def stats(self) -> dict:
+        row = await self.pool.fetchrow(
+            "SELECT (SELECT count(*) FROM reminders WHERE NOT sent) AS active, "
+            "(SELECT count(*) FROM reminders) AS total, "
+            "(SELECT count(*) FROM users WHERE status = 'approved') AS users, "
+            "pg_database_size(current_database()) AS size")
+        return dict(row)

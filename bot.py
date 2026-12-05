@@ -117,6 +117,8 @@ async def understand(text: str) -> ParseResult | None:
 
 # ---------------- Saqlash ----------------
 MAX_PER_MESSAGE = 20
+MAX_ACTIVE = int(os.getenv("MAX_ACTIVE_PER_USER", "100"))   # bir odamda bir vaqtda nechta eslatma bo'lishi mumkin
+MAX_TEXT = 500                                              # eslatma matni uzunligi (belgi)
 
 
 async def save_and_confirm(message: Message, db: DB, state: FSMContext,
@@ -130,6 +132,14 @@ async def save_and_confirm(message: Message, db: DB, state: FSMContext,
         await state.update_data(text=text, whens=None, repeat=None)
         return
     future = future[:MAX_PER_MESSAGE]
+    text = text[:MAX_TEXT]
+    if not access.is_admin(message.chat.id):
+        have = await db.count_active(message.chat.id)
+        if have + len(future) > MAX_ACTIVE:
+            await state.clear()
+            await message.answer(f"⚠️ Sizda {have} ta eslatma bor, ko'pi bilan {MAX_ACTIVE} ta bo'lishi mumkin.\n"
+                                 "Keraksizlarini o'chiring: <b>eslatmalarim</b>")
+            return
     grp = await db.add_many(message.chat.id, text, future, repeat)
     await state.clear()
     warn = f"\n<i>{skipped} ta vaqt o'tib ketgan, qo'shilmadi</i>" if skipped else ""
@@ -143,7 +153,10 @@ async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
     text = WELCOME
     if access.is_admin(message.from_user.id):
-        text += "\n\n👑 Siz adminsiz. Foydalanuvchilarni boshqarish uchun <b>foydalanuvchilar</b> deb yozing."
+        text += ("\n\n👑 <b>Admin:</b>\n"
+                 "• <b>foydalanuvchilar</b> — ro'yxat, chiqarish va qaytarish\n"
+                 "• <b>statistika</b> — foydalanuvchilar soni va baza hajmi\n"
+                 "• <code>/broadcast matn</code> — hammaga xabar")
     await message.answer(text)
 
 
@@ -327,6 +340,26 @@ async def cb_snooze(cb: CallbackQuery, db: DB):
 
 
 # ---------------- Fon jarayoni: eslatmalarni yuborish ----------------
+_size_alert_day = None
+
+
+async def check_db_size(bot: Bot, db: DB):
+    """Baza 80% ga yetsa, adminlarga kuniga bir marta ogohlantirish yuboradi."""
+    global _size_alert_day
+    st = await db.stats()
+    pct = st["size"] / (access.VOLUME_GB * 1024 ** 3) * 100
+    if pct < 80 or _size_alert_day == now().date():
+        return
+    _size_alert_day = now().date()
+    for admin in access.ADMINS:
+        try:
+            await bot.send_message(admin, f"⚠️ <b>Baza {pct:.0f}% to'ldi</b> "
+                                          f"({st['size'] / 1024 ** 2:.0f} MB / {access.VOLUME_GB:g} GB).\n"
+                                          "Batafsil: <b>statistika</b>")
+        except (TelegramForbiddenError, TelegramBadRequest):
+            pass
+
+
 async def scheduler(bot: Bot, db: DB):
     log.info("Scheduler ishga tushdi (har %s s)", CHECK_INTERVAL)
     last_cleanup = None
@@ -338,6 +371,7 @@ async def scheduler(bot: Bot, db: DB):
                 if removed:
                     log.info("Bazadan %s ta eski eslatma o'chirildi", removed)
                 last_cleanup = now()
+                await check_db_size(bot, db)
             for r in await db.due():
                 when = r["remind_at"].astimezone(TZ)
                 late = now() - when > timedelta(minutes=5)
