@@ -78,7 +78,7 @@ def allowed(user_id: int | None) -> bool:
 # ---------------- Klaviaturalar ----------------
 def kb_saved(grp: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🗑 Bekor qilish", callback_data=f"delg:{grp}"),
+        InlineKeyboardButton(text="🗑 Eslatmani bekor qilish", callback_data=f"delg:{grp}"),
     ]])
 
 
