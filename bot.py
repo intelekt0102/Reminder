@@ -316,10 +316,13 @@ async def cb_snooze(cb: CallbackQuery, db: DB):
     row = await db.get(int(rid), cb.message.chat.id)
     text = row["text"] if row else title_of(cb.message)
     when = (now() + timedelta(minutes=int(minutes))).replace(second=0, microsecond=0)
-    await db.add(cb.message.chat.id, text, when, None)   # bir martalik nusxa
+    new_id = await db.add(cb.message.chat.id, text, when, None)   # bir martalik nusxa
     await cb.answer("⏰ Keyinga surildi")
-    await cb.message.edit_text(f"📣 <b>{esc(text)}</b>\n⏰ <i>{short_when(when, now())}</i>")
-
+    await cb.message.edit_text(
+        f"📣 <b>{esc(text)}</b>\n⏰ {short_when(when, now())}",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🗑 Eslatmani bekor qilish", callback_data=f"del:{new_id}")]]),
+    )
 
 # ---------------- Fon jarayoni: eslatmalarni yuborish ----------------
 async def scheduler(bot: Bot, db: DB):
