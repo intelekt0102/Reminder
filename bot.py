@@ -140,9 +140,9 @@ async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
         "👋 Nimani va qachon eslatay? Gapiring:\n\n"
-        "<i>Kommunal to'lov 3 kundan keyin</i>\n"
-        "<i>Ertaga soat 9da onamga qo'ng'iroq qilmoqchiman</i>\n"
-        "<i>Har kuni soat 8da dori</i>\n\n"
+        "<i>- Kommunal to'lov 3 kundan keyin</i>\n"
+        "<i>- Ertaga soat 9da onamga qo'ng'iroq qilmoqchiman</i>\n"
+        "<i>- Har kuni soat 8da dori</i>\n\n"
         "Ro'yxat uchun <b>eslatmalarim</b> deb yozing."
     )
 
