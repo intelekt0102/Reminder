@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS reminders (
     sent        BOOLEAN     NOT NULL DEFAULT FALSE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS grp BIGINT;   -- bitta xabardan yaratilganlar guruhi
 CREATE INDEX IF NOT EXISTS reminders_due_idx ON reminders (remind_at) WHERE NOT sent;
 CREATE INDEX IF NOT EXISTS reminders_chat_idx ON reminders (chat_id) WHERE NOT sent;
 """
@@ -39,6 +40,25 @@ class DB:
             "INSERT INTO reminders (chat_id, text, remind_at, repeat) VALUES ($1, $2, $3, $4) RETURNING id",
             chat_id, text, when, repeat,
         )
+
+    async def add_many(self, chat_id: int, text: str, whens: list[datetime], repeat: str | None) -> int:
+        """Bir nechta eslatmani bitta guruh qilib saqlaydi. Guruh raqamini qaytaradi."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            grp = None
+            for when in whens:
+                rid = await conn.fetchval(
+                    "INSERT INTO reminders (chat_id, text, remind_at, repeat, grp) "
+                    "VALUES ($1, $2, $3, $4, $5) RETURNING id",
+                    chat_id, text, when, repeat, grp)
+                if grp is None:
+                    grp = rid
+                    await conn.execute("UPDATE reminders SET grp = $1 WHERE id = $1", grp)
+            return grp
+
+    async def delete_group(self, grp: int, chat_id: int) -> int:
+        res = await self.pool.execute(
+            "DELETE FROM reminders WHERE grp = $1 AND chat_id = $2 AND NOT sent", grp, chat_id)
+        return int(res.split()[-1])
 
     async def get(self, rid: int, chat_id: int):
         return await self.pool.fetchrow(

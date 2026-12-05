@@ -8,11 +8,17 @@ Oddiy o'zbekcha yozilgan xabarlarni tushunadi va vaqti kelganda eslatadi.
 | `Kommunal to'lov` | "⏰ Qachon eslatay?" deb so'raydi |
 | `ertaga soat 9da` | "📝 Nimani eslatay?" deb so'raydi |
 | `har kuni soat 8:00da vitamin` | Har kuni eslatadi |
+| `Ishim bor, ertaga va indinga eslat` | 2 ta eslatma qo'yadi |
+| `Sura yodladim, 3 kundan keyin, 7 kundan keyin va 14 kundan keyin eslat` | 3 ta eslatma qo'yadi |
+| `har kuni soat 8 va 20da dori` | Har kuni 2 marta eslatadi |
 
 Tushunadigan vaqt iboralari: `10 daqiqadan keyin`, `yarim soatdan keyin`, `1 soat 30 daqiqadan keyin`,
 `3 kundan keyin`, `1 haftadan keyin`, `1 oydan keyin`, `bugun / ertaga / indinga`, `dushanba … yakshanba`,
 `15-dekabr`, `25.12`, `2027-01-15`, `soat 9da`, `14:30`, `ertalab / tushda / tushdan keyin / kechqurun / kechasi`,
 `har kuni / har hafta / har oy / har dushanba / har ertalab`, `har oy 10-sanada`.
+
+Eslatib o'tish kerak: `soat 1`…`soat 6` kunduzi deb olinadi (`soat 3da` → 15:00). Tongni nazarda tutsangiz,
+`ertalab soat 6da` yoki `06:00` deb yozing.
 
 Eslatma kelganda tugmalar chiqadi: **✅ Bajarildi**, **⏰ 10 daq / 1 soat / Ertaga** (keyinga surish).
 

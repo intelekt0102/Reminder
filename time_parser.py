@@ -22,6 +22,7 @@ from datetime import date, datetime, time, timedelta
 _APOS = str.maketrans({"‘": "'", "’": "'", "ʻ": "'", "ʼ": "'", "`": "'", "´": "'"})
 
 NUM_WORDS = {
+    "bir yarim": 1.5, "ikki yarim": 2.5, "uch yarim": 3.5,
     "bir": 1, "ikki": 2, "uch": 3, "to'rt": 4, "besh": 5, "olti": 6,
     "yetti": 7, "sakkiz": 8, "to'qqiz": 9, "o'n besh": 15, "o'n": 10,
     "yigirma": 20, "o'ttiz": 30, "qirq": 40, "ellik": 50, "yarim": 0.5,
@@ -64,6 +65,9 @@ RE_YARIM_UNIT = re.compile(rf"\byarim\s*({_UNIT})(?:dan)?\s*(?:keyin|so'ng|o'tib
 RE_TIME_SOAT = re.compile(
     r"\bsoat\s*(\d{1,2})(?:[:.](\d{2}))?(\s+yarim\w*)?(?:\s*-?\s*(?:da|ga|larda|lar))?\b", F)
 RE_TIME_BARE = re.compile(r"\b(\d{1,2}):(\d{2})(?:\s*-?\s*(?:da|ga|larda))?\b", F)
+RE_TIME_EXTRA = re.compile(r"(?:\bva\b|,)\s*(\d{1,2})(?:[:.](\d{2}))?\s*-?\s*(?:da|ga)\b", F)
+RE_PERIOD_NUM = re.compile(
+    rf"\b({_PERIOD})\s+(\d{{1,2}})(?:[:.](\d{{2}}))?\s*-?\s*(?:da|ga|larda)\b", F)
 RE_PERIOD = re.compile(rf"\b({_PERIOD})\b", F)
 RE_DATE_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
 RE_DATE_TXT = re.compile(rf"\b(\d{{1,2}})\s*[-–]?\s*({_MON})\w*(?:\s+(\d{{4}})(?:\s*-?\s*yil\w*)?)?", F)
@@ -80,10 +84,15 @@ DEFAULT_HOUR = 9  # sana aytilib, soat aytilmasa
 
 @dataclass
 class ParseResult:
-    when: datetime | None      # eslatish vaqti (aware, mahalliy TZ)
+    whens: list[datetime]      # kelajakdagi eslatish vaqtlari (aware, mahalliy TZ)
     repeat: str | None         # None | daily | weekly | monthly | yearly
     text: str                  # vaqt iboralari olib tashlangan matn
-    past: bool = False         # aniq aytilgan vaqt o'tib ketgan
+    past: bool = False         # aytilgan vaqt(lar)ning hammasi o'tib ketgan
+    skipped: int = 0           # nechtasi o'tib ketgani uchun tashlab yuborildi
+
+    @property
+    def when(self) -> datetime | None:
+        return self.whens[0] if self.whens else None
 
 
 def _num(token: str) -> float:
@@ -149,160 +158,164 @@ def _adjust_hour(hour: int, period: str | None) -> int:
 
 
 def parse(text: str, now: datetime) -> ParseResult | None:
-    """Matndan vaqtni ajratib oladi. Vaqt topilmasa None qaytaradi."""
+    """Matndan vaqt(lar)ni ajratib oladi. Vaqt topilmasa None qaytaradi.
+    Bir gapda bir nechta vaqt bo'lishi mumkin: "ertaga va indinga",
+    "3 kundan keyin, 5 kundan keyin", "har kuni soat 8 va 20da"."""
     s = text.translate(_APOS)
     spans: list[tuple[int, int]] = []
 
-    def find(rx: re.Pattern):
+    def free(a, b):
+        return all(b <= x or a >= y for x, y in spans)
+
+    def find_all(rx: re.Pattern):
+        out = []
         for m in rx.finditer(s):
-            a, b = m.span()
-            if all(b <= x or a >= y for x, y in spans):
-                spans.append((a, b))
-                return m
-        return None
+            if free(*m.span()):
+                spans.append(m.span())
+                out.append(m)
+        return out
 
+    # --- Takrorlash ---
     repeat = None
-    weekday = None
-    the_date: date | None = None
-    explicit_year = False
-    day_offset = None
-    hour = minute = None
-    period = None
-    rel = None
-
-    m = find(RE_REPEAT)
+    m = find_all(RE_REPEAT)
     if m:
         repeat = {"kuni": "daily", "kun": "daily", "hafta": "weekly",
-                  "oy": "monthly", "yil": "yearly"}[m.group(1).lower()]
-    elif find(RE_REPEAT_PERIOD):
+                  "oy": "monthly", "yil": "yearly"}[m[0].group(1).lower()]
+    elif find_all(RE_REPEAT_PERIOD):
         repeat = "daily"
 
-    m = find(RE_REL)
-    if m:
-        rel = m.group(1)
-    else:
-        m = find(RE_YARIM_UNIT)
-        if m:
-            rel = "yarim " + m.group(1)
+    # --- Nisbiy vaqtlar ---
+    rels = [m.group(1) for m in find_all(RE_REL)]
+    rels += ["yarim " + m.group(1) for m in find_all(RE_YARIM_UNIT)]
 
-    m = find(RE_TIME_SOAT)
-    if m:
-        hour = int(m.group(1)); minute = int(m.group(2) or 0)
-        if m.group(3):
-            minute = 30
-    else:
-        m = find(RE_TIME_BARE)
-        if m:
-            hour = int(m.group(1)); minute = int(m.group(2))
+    # --- Soatlar: (soat, daqiqa, aniq_24_soat_formatmi) ---
+    raw_times: list[tuple[int, int, bool]] = []
+    for m in find_all(RE_TIME_SOAT):
+        raw_times.append((int(m.group(1)), 30 if m.group(3) else int(m.group(2) or 0),
+                          m.group(1).startswith("0")))
+    for m in find_all(RE_TIME_BARE):
+        raw_times.append((int(m.group(1)), int(m.group(2)), m.group(1).startswith("0")))
 
-    m = find(RE_PERIOD)
-    if m:
-        period = m.group(1).lower()
+    periods = []
+    for m in find_all(RE_PERIOD_NUM):
+        periods.append(m.group(1).lower())
+        raw_times.append((int(m.group(2)), int(m.group(3) or 0), False))
+    periods += [m.group(1).lower() for m in find_all(RE_PERIOD)]
 
+    # --- Sanalar ---
+    dates: list[tuple[date, bool]] = []          # (sana, yil aniq aytilganmi)
     for rx in (RE_DATE_ISO, RE_DATE_TXT, RE_DATE_TXT2, RE_DATE_NUM):
-        m = find(rx)
-        if not m:
-            continue
-        try:
-            if rx is RE_DATE_ISO:
-                the_date = date(int(m.group(1)), int(m.group(2)), int(m.group(3))); explicit_year = True
-            elif rx is RE_DATE_TXT:
-                y = int(m.group(3)) if m.group(3) else now.year
-                explicit_year = bool(m.group(3))
-                the_date = date(y, MONTHS[m.group(2).lower()], int(m.group(1)))
-            elif rx is RE_DATE_TXT2:
-                the_date = date(now.year, MONTHS[m.group(1).lower()], int(m.group(2)))
-            else:
-                y = m.group(3)
-                if y:
-                    y = int(y); y = y + 2000 if y < 100 else y; explicit_year = True
+        for m in rx.finditer(s):
+            if not free(*m.span()):
+                continue
+            try:
+                if rx is RE_DATE_ISO:
+                    d, ey = date(int(m.group(1)), int(m.group(2)), int(m.group(3))), True
+                elif rx is RE_DATE_TXT:
+                    ey = bool(m.group(3))
+                    d = date(int(m.group(3) or now.year), MONTHS[m.group(2).lower()], int(m.group(1)))
+                elif rx is RE_DATE_TXT2:
+                    d, ey = date(now.year, MONTHS[m.group(1).lower()], int(m.group(2))), False
                 else:
-                    y = now.year
-                the_date = date(y, int(m.group(2)), int(m.group(1)))
-        except ValueError:
-            spans.pop()           # noto'g'ri sana (32-dekabr kabi) — e'tiborsiz
-            continue
-        break
+                    y = m.group(3)
+                    ey = bool(y)
+                    y = int(y) if y else now.year
+                    y = y + 2000 if y < 100 else y
+                    d = date(y, int(m.group(2)), int(m.group(1)))
+            except ValueError:
+                continue                              # 32-dekabr kabi — e'tiborsiz
+            spans.append(m.span())
+            dates.append((d, ey))
 
-    dom = None
-    if the_date is None:
-        m = find(RE_DAY_OF_MONTH)
-        if m and 1 <= int(m.group(1)) <= 31:
-            dom = int(m.group(1))
+    if raw_times:                                     # "soat 8 va 20da"
+        for m in find_all(RE_TIME_EXTRA):
+            raw_times.append((int(m.group(1)), int(m.group(2) or 0), False))
 
-    m = find(RE_DAYWORD)
-    if m:
-        day_offset = DAYWORDS[m.group(1).lower()]
-
-    m = find(RE_WEEKDAY)
-    if m:
-        weekday = WEEKDAYS[m.group(2).lower()]
+    doms = [] if dates else [int(m.group(1)) for m in find_all(RE_DAY_OF_MONTH) if 1 <= int(m.group(1)) <= 31]
+    offsets = [DAYWORDS[m.group(1).lower()] for m in find_all(RE_DAYWORD)]
+    weekdays = []
+    for m in find_all(RE_WEEKDAY):
+        weekdays.append(WEEKDAYS[m.group(2).lower()])
         if m.group(1):
             repeat = "weekly"
 
     if not spans:
         return None
 
-    # --- Vaqtni hisoblash ---
-    if hour is not None:
-        hour = _adjust_hour(hour, period)
-        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+    # --- Soatlarni aniqlash ---
+    period0 = periods[0] if periods else None
+    times: list[tuple[int, int]] = []
+    for h, mi, is24 in raw_times:
+        if period0:
+            h = _adjust_hour(h, period0)
+        elif not is24 and 1 <= h <= 6:
+            h += 12                     # "soat 3da" -> 15:00 (kunduzi deb hisoblaymiz)
+        if not (0 <= h <= 23 and 0 <= mi <= 59):
             return None
-    elif period:
-        hour, minute = PERIODS[period], 0
+        times.append((h, mi))
+    if not times and periods:
+        times = [(PERIODS[p], 0) for p in periods]   # "ertalab va kechqurun"
+    times = sorted(set(times))
+    day_times = times or [(DEFAULT_HOUR, 0)]
 
     tz = now.tzinfo
-    past = False
 
-    def at(d: date) -> datetime:
-        h = DEFAULT_HOUR if hour is None else hour
-        mi = 0 if minute is None else minute
-        return datetime.combine(d, time(h, mi), tzinfo=tz)
+    def at(d: date, t: tuple[int, int]) -> datetime:
+        return datetime.combine(d, time(*t), tzinfo=tz)
 
-    if rel:
-        when, day_unit = _rel_delta(now, rel)
-        if day_unit and hour is not None:
-            when = when.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    elif the_date:
-        when = at(the_date)
-        if when <= now:
-            if explicit_year:
-                past = True
+    whens: list[datetime] = []
+    if rels:
+        for rel in rels:
+            w, day_unit = _rel_delta(now, rel)
+            if day_unit and times:
+                whens += [w.replace(hour=h, minute=mi, second=0, microsecond=0) for h, mi in times]
             else:
-                when = when.replace(year=when.year + 1)
-    elif dom is not None:
-        base = at(now.date().replace(day=1))
-        when = base.replace(day=min(dom, calendar.monthrange(base.year, base.month)[1]))
-        if when <= now:
-            nxt = add_months(base, 1)
-            when = nxt.replace(day=min(dom, calendar.monthrange(nxt.year, nxt.month)[1]))
-    elif day_offset is not None:
-        when = at(now.date() + timedelta(days=day_offset))
-        if when <= now:
-            past = True
-    elif weekday is not None:
-        when = at(now.date() + timedelta(days=(weekday - now.weekday()) % 7))
-        if when <= now:
-            when += timedelta(weeks=1)
-    elif hour is not None or repeat:
-        when = at(now.date())
-        while when <= now:
-            when = next_occurrence(when, repeat or "daily")
-    else:
-        when = None
+                whens.append(w.replace(second=0, microsecond=0))
+    elif dates or doms or offsets or weekdays:
+        for t in day_times:
+            for d, explicit_year in dates:
+                w = at(d, t)
+                if w <= now and not explicit_year:
+                    w = w.replace(year=w.year + 1)
+                whens.append(w)                       # o'tgan bo'lsa pastda saralanadi
+            for dom in doms:
+                base = at(now.date().replace(day=1), t)
+                w = base.replace(day=min(dom, calendar.monthrange(base.year, base.month)[1]))
+                if w <= now:
+                    nxt = add_months(base, 1)
+                    w = nxt.replace(day=min(dom, calendar.monthrange(nxt.year, nxt.month)[1]))
+                whens.append(w)
+            for off in offsets:
+                whens.append(at(now.date() + timedelta(days=off), t))
+            for wd in weekdays:
+                w = at(now.date() + timedelta(days=(wd - now.weekday()) % 7), t)
+                if w <= now:
+                    w += timedelta(weeks=1)
+                whens.append(w)
+    elif times or repeat:
+        for t in day_times:
+            w = at(now.date(), t)
+            while w <= now:
+                w = next_occurrence(w, repeat or "daily")
+            whens.append(w)
+
+    whens = sorted(set(whens))
+    future = [w for w in whens if w > now]
+    skipped = len(whens) - len(future)
 
     # --- Qolgan matn ---
     rest = s
     for a, b in sorted(spans, reverse=True):
-        rest = rest[:a] + " " + rest[b:]
+        rest = rest[:a] + "\x00" + rest[b:]
+    rest = re.sub(r"(?:[\s,;]*(?:\b(?:va|hamda|yana)\b)?[\s,;]*\x00)+", " ", rest, flags=F)
     rest = RE_FILLER.sub(" ", rest)
     rest = re.sub(r"\s+", " ", rest).strip(" ,.;:-–—!?\n\t")
+    rest = re.sub(r"(?:[\s,]+\b(?:endi|shuni|buni|shu|va)\b)+$", "", rest, flags=F).strip(" ,.;:-–—!?")
     if rest:
         rest = rest[0].upper() + rest[1:]
 
-    if when is not None:
-        when = when.replace(second=0, microsecond=0) if rel is None else when.replace(microsecond=0)
-    return ParseResult(when=when, repeat=repeat, text=rest, past=past)
+    return ParseResult(whens=future, repeat=repeat, text=rest,
+                       past=bool(whens) and not future, skipped=skipped)
 
 
 # ---------------- Formatlash ----------------

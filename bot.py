@@ -49,7 +49,9 @@ EXAMPLES = (
     "• <i>15-dekabr soat 14:30da uchrashuv</i>\n"
     "• <i>juma kuni kechqurun soat 7da kino</i>\n"
     "• <i>har kuni soat 8:00da vitamin</i>\n"
-    "• <i>har dushanba soat 10da hisobot</i>"
+    "• <i>har dushanba soat 10da hisobot</i>\n"
+    "• <i>Ishim bor, ertaga va indinga eslat</i>\n"
+    "• <i>Sura yodladim, 3 kundan keyin, 7 kundan keyin va 14 kundan keyin eslat</i>"
 )
 WHEN_HINT = ("Masalan: <i>3 kundan keyin</i>, <i>ertaga soat 9da</i>, "
              "<i>2 soatdan keyin</i>, <i>15-dekabr 14:00</i>, <i>har kuni soat 8da</i>")
@@ -69,9 +71,10 @@ def allowed(user_id: int | None) -> bool:
 
 
 # ---------------- Klaviaturalar ----------------
-def kb_saved(rid: int) -> InlineKeyboardMarkup:
+def kb_saved(grp: int, count: int) -> InlineKeyboardMarkup:
+    label = "🗑 Bekor qilish" if count == 1 else f"🗑 Hammasini bekor qilish ({count})"
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🗑 Bekor qilish", callback_data=f"del:{rid}"),
+        InlineKeyboardButton(text=label, callback_data=f"delg:{grp}"),
     ]])
 
 
@@ -85,22 +88,34 @@ def kb_alert(rid: int) -> InlineKeyboardMarkup:
 
 
 # ---------------- Saqlash ----------------
+MAX_PER_MESSAGE = 20
+
+
 async def save_and_confirm(message: Message, db: DB, state: FSMContext,
-                           text: str, when: datetime, repeat: str | None):
-    if when <= now():
+                           text: str, whens: list[datetime], repeat: str | None, skipped: int = 0):
+    n = now()
+    future = sorted(w for w in whens if w > n)
+    skipped += len(whens) - len(future)
+    if not future:
         await message.answer("⚠️ Bu vaqt o'tib ketgan. Qachon eslatay?\n" + WHEN_HINT)
         await state.set_state(Form.waiting_time)
-        await state.update_data(text=text, when=None, repeat=None)
+        await state.update_data(text=text, whens=None, repeat=None)
         return
-    rid = await db.add(message.chat.id, text, when, repeat)
+    future = future[:MAX_PER_MESSAGE]
+    grp = await db.add_many(message.chat.id, text, future, repeat)
     await state.clear()
+
     rep = f"\n🔁 Takrorlanadi: <b>{REPEAT_NAMES[repeat]}</b>" if repeat else ""
-    await message.answer(
-        f"✅ Saqlandi!\n\n📝 {html.escape(text)}\n"
-        f"🕐 <b>{format_dt(when, now())}</b>\n"
-        f"⏳ {format_left(when, now())}dan keyin eslataman{rep}",
-        reply_markup=kb_saved(rid),
-    )
+    if len(future) == 1:
+        body = (f"🕐 <b>{format_dt(future[0], n)}</b>\n"
+                f"⏳ {format_left(future[0], n)}dan keyin eslataman")
+        head = "✅ Saqlandi!"
+    else:
+        body = "\n".join(f"🕐 <b>{format_dt(w, n)}</b>" for w in future)
+        head = f"✅ Saqlandi! ({len(future)} ta eslatma)"
+    warn = f"\n\n⚠️ {skipped} ta vaqt o'tib ketgani uchun qo'shilmadi." if skipped else ""
+    await message.answer(f"{head}\n\n📝 {html.escape(text)}\n{body}{rep}{warn}",
+                         reply_markup=kb_saved(grp, len(future)))
 
 
 # ---------------- Buyruqlar ----------------
@@ -166,22 +181,22 @@ async def cmd_list(message: Message, db: DB):
 @router.message(Form.waiting_time, F.text)
 async def got_time(message: Message, state: FSMContext, db: DB):
     r = parse(message.text, now())
-    if r is None or r.when is None:
+    if r is None or not (r.whens or r.past):
         await message.answer("🤔 Vaqtni tushunmadim. Qaytadan yozing.\n" + WHEN_HINT)
         return
     if r.past:
         await message.answer("⚠️ Bu vaqt o'tib ketgan. Boshqa vaqt ayting.")
         return
     data = await state.get_data()
-    await save_and_confirm(message, db, state, data["text"], r.when, r.repeat)
+    await save_and_confirm(message, db, state, data["text"], r.whens, r.repeat, r.skipped)
 
 
 @router.message(Form.waiting_text, F.text)
 async def got_text(message: Message, state: FSMContext, db: DB):
     data = await state.get_data()
-    if data.get("when"):
-        when = datetime.fromisoformat(data["when"])
-        await save_and_confirm(message, db, state, message.text.strip(), when, data.get("repeat"))
+    if data.get("whens"):
+        whens = [datetime.fromisoformat(w) for w in data["whens"]]
+        await save_and_confirm(message, db, state, message.text.strip(), whens, data.get("repeat"))
         return
     await handle_free_text(message, state, db)   # /yangi dan keyin: matn ichida vaqt ham bo'lishi mumkin
 
@@ -198,7 +213,7 @@ async def free_text(message: Message, state: FSMContext, db: DB):
 async def handle_free_text(message: Message, state: FSMContext, db: DB):
     r = parse(message.text, now())
 
-    if r is None or r.when is None:              # vaqt yo'q -> so'raymiz
+    if r is None or not (r.whens or r.past):     # vaqt yo'q -> so'raymiz
         await state.set_state(Form.waiting_time)
         await state.update_data(text=message.text.strip())
         await message.answer("⏰ Qachon eslatay?\n" + WHEN_HINT)
@@ -212,11 +227,12 @@ async def handle_free_text(message: Message, state: FSMContext, db: DB):
 
     if not r.text:                               # faqat vaqt bor -> matnni so'raymiz
         await state.set_state(Form.waiting_text)
-        await state.update_data(when=r.when.isoformat(), repeat=r.repeat)
-        await message.answer(f"🕐 {format_dt(r.when, now())}\n\n📝 Nimani eslatay?")
+        await state.update_data(whens=[w.isoformat() for w in r.whens], repeat=r.repeat)
+        times = "\n".join(f"🕐 {format_dt(w, now())}" for w in r.whens[:MAX_PER_MESSAGE])
+        await message.answer(f"{times}\n\n📝 Nimani eslatay?")
         return
 
-    await save_and_confirm(message, db, state, r.text, r.when, r.repeat)
+    await save_and_confirm(message, db, state, r.text, r.whens, r.repeat, r.skipped)
 
 
 # ---------------- Tugmalar ----------------
@@ -237,6 +253,18 @@ async def cb_delete(cb: CallbackQuery, db: DB):
             pass   # "message is not modified" — ro'yxat o'zgarmagan
     elif ok:
         await cb.message.edit_text("🗑 Eslatma bekor qilindi.")
+
+
+@router.callback_query(F.data.startswith("delg:"))
+async def cb_delete_group(cb: CallbackQuery, db: DB):
+    grp = int(cb.data.split(":")[1])
+    n = await db.delete_group(grp, cb.message.chat.id)
+    if not n:
+        await cb.answer("Allaqachon o'chirilgan yoki yuborilgan")
+        await cb.message.edit_reply_markup(reply_markup=None)
+        return
+    await cb.answer("🗑 O'chirildi")
+    await cb.message.edit_text("🗑 Eslatma bekor qilindi." if n == 1 else f"🗑 {n} ta eslatma bekor qilindi.")
 
 
 @router.callback_query(F.data.startswith("done:"))
