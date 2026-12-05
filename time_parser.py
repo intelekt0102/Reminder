@@ -632,7 +632,26 @@ def parse(text: str, now: datetime) -> ParseResult | None:
     elif rels:
         for rel in rels:
             w, day_unit = _rel_delta(now, rel)
-            if day_unit and times:
+            units = [u.lower() for _, u in RE_REL_PAIR.findall(rel)]
+            # Sana ko'rsatkichi bilan birga kelgan "kelasi oy/yil"ni birlashtirish.
+            if day_unit and doms and "oy" in units:
+                for dom in doms:
+                    d = date(w.year, w.month, min(dom, calendar.monthrange(w.year, w.month)[1]))
+                    whens += [at(d, t) for t in day_times]
+            elif day_unit and dates and "yil" in units:
+                for d, explicit in dates:
+                    target = date(w.year, d.month, min(d.day, calendar.monthrange(w.year, d.month)[1]))
+                    whens += [at(target, t) for t in day_times]
+            elif day_unit and "yil" in units:
+                month_match = re.search(rf"\b({_MON})\b", s, F)
+                if month_match:
+                    target = date(w.year, MONTHS[month_match.group(1).lower()], 1)
+                    whens += [at(target, t) for t in day_times]
+                elif times:
+                    whens += [w.replace(hour=h, minute=mi, second=0, microsecond=0) for h, mi in times]
+                else:
+                    whens.append(w.replace(second=0, microsecond=0))
+            elif day_unit and times:
                 whens += [w.replace(hour=h, minute=mi, second=0, microsecond=0) for h, mi in times]
             else:
                 whens.append(w.replace(second=0, microsecond=0))
