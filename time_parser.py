@@ -256,20 +256,20 @@ RE_PERIOD_NUM = re.compile(rf"\b({_PERIOD})\s+(\d{{1,2}})(?:[:.](\d{{2}}))?(\s+y
 RE_TIME_COLON = re.compile(r"\b(\d{1,2}):(\d{2})(?:\s*-?\s*(?:da|ga|larda))?\b", F)
 RE_TIME_YARIM = re.compile(r"\b(\d{1,2})\s+yarim(?:da|ga|larda)\b", F)
 RE_TIME_LARDA = re.compile(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*-?\s*lar(?:da|ga)\b", F)
-RE_TIME_DOT = re.compile(r"\b(\d{1,2})\.(\d{2})\s*-?\s*(?:da|ga)\b", F)
+RE_TIME_DOT = re.compile(r"(?<![\d.:/+\-])\b(\d{1,2})\.(\d{2})\s*-?\s*(?:da|ga)\b", F)
 RE_TIME_EXTRA = re.compile(
     r"(?:\bva\b|,)\s*(\d{1,2})(?:[:.](\d{2}))?(?:\s*-?\s*(?:da|ga)\b|(?=\s*(?:,|\bva\b)\s*\d))", F)
 RE_TIME_OR = re.compile(r"\byoki\s+(?:soat\s+)?\d{1,2}(?:[:.]\d{2})?\s*-?\s*(?:da|ga)\b", F)
 RE_TIME_ADJ = re.compile(r"\s+(\d{1,2})(?:[:.](\d{2}))?(?:(\s*-?\s*(?:da|ga|larda))\b|(?=\s*$|\s*[,.!?;]|\s+va\s+\d))", F)
 RE_PERIOD = re.compile(rf"\b({_PERIOD})\b", F)
-RE_TIME_DAGA = re.compile(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*-?\s*(?:da|ga|larda)\b", F)
+RE_TIME_DAGA = re.compile(r"(?<![\d.:/+\-])\b([01]?\d|2[0-3])(?:[:.](\d{2}))?\s*-?\s*(?:da|ga|larda)\b", F)
 
 RE_DATE_YFIRST = re.compile(rf"\b(\d{{4}})\s*-?\s*(?:yil\w*)?\s+(\d{{1,2}})\s*-?\s*({_MON})\w*", F)
-RE_DATE_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+RE_DATE_ISO = re.compile(r"\b(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
 RE_DATE_TXT = re.compile(rf"\b(\d{{1,2}})\s*[-–]?\s*({_MON})(\w*)(?:\s+(\d{{4}})(?:\s*-?\s*yil\w*)?)?(?:\s+kuni\w*)?", F)
 RE_DATE_TXT2 = re.compile(rf"\b({_MON})\w*\s+(\d{{1,2}})\b(?:\s*-?\s*(?:sana\w*|kuni\w*|si\w*|da|ga))?", F)
-RE_DATE_DASH = re.compile(r"\b(\d{1,2})-(\d{1,2})-(\d{4})\b(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
-RE_DATE_NUM = re.compile(r"\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\b(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
+RE_DATE_DASH = re.compile(r"\b(\d{1,2})-(\d{1,2})-(\d{4})(?!\d)(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
+RE_DATE_NUM = re.compile(r"(?<![\d.:/+\-])\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?![.,]?\d)(?:\s*-?\s*(?:da|ga)|\s+(?:sana|kuni)\w*)?", F)
 RE_NEXT = re.compile(rf"\b{_NEXT}\s+(hafta|oy|yil)\w*", F)
 RE_DAY_OF_MONTH = re.compile(r"\b(\d{1,2})(?:\s*-?\s*sana\w*|\s*-?\s*kunlar(?:da|i\w*)|-kuni\w*|-si(?:da|ga)?\b)", F)
 RE_DAYWORD = re.compile(r"\b(ertadan keyin|bugun|ertasiga|ertaga|indinga|indin)\w*|\b(kecha)\b", F)
@@ -489,6 +489,8 @@ def parse(text: str, now: datetime) -> ParseResult | None:
                 elif rx is RE_DATE_TXT2:
                     d, ey = date(now.year, MONTHS[g[0].lower()], int(g[1])), False
                 else:
+                    if not g[2] and len(g[1]) < 2:
+                        continue                  # "2.5" — kasr son, sana emas ("02.05" yoki "2.05" bo'lsa sana)
                     y = int(g[2]) if g[2] else now.year
                     d, ey = date(y + 2000 if y < 100 else y, int(g[1]), int(g[0])), bool(g[2])
             except (ValueError, KeyError):
