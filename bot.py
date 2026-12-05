@@ -28,7 +28,7 @@ from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
 from db import DB
-from time_parser import REPEAT_NAMES, format_dt, format_left, next_occurrence, parse
+from time_parser import clean_text, next_occurrence, parse, repeat_label, short_when
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("reminder-bot")
@@ -53,8 +53,7 @@ EXAMPLES = (
     "• <i>Ishim bor, ertaga va indinga eslat</i>\n"
     "• <i>Sura yodladim, 3 kundan keyin, 7 kundan keyin va 14 kundan keyin eslat</i>"
 )
-WHEN_HINT = ("Masalan: <i>3 kundan keyin</i>, <i>ertaga soat 9da</i>, "
-             "<i>2 soatdan keyin</i>, <i>15-dekabr 14:00</i>, <i>har kuni soat 8da</i>")
+WHEN_HINT = "<i>masalan: ertaga 9da, 3 kundan keyin</i>"
 
 
 class Form(StatesGroup):
@@ -71,20 +70,26 @@ def allowed(user_id: int | None) -> bool:
 
 
 # ---------------- Klaviaturalar ----------------
-def kb_saved(grp: int, count: int) -> InlineKeyboardMarkup:
-    label = "🗑 Bekor qilish" if count == 1 else f"🗑 Hammasini bekor qilish ({count})"
+def kb_saved(grp: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=label, callback_data=f"delg:{grp}"),
+        InlineKeyboardButton(text="🗑 Bekor qilish", callback_data=f"delg:{grp}"),
     ]])
 
 
 def kb_alert(rid: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Bajarildi", callback_data=f"done:{rid}")],
-        [InlineKeyboardButton(text="⏰ 10 daq", callback_data=f"snz:{rid}:10"),
-         InlineKeyboardButton(text="⏰ 1 soat", callback_data=f"snz:{rid}:60"),
-         InlineKeyboardButton(text="⏰ Ertaga", callback_data=f"snz:{rid}:1440")],
-    ])
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅", callback_data=f"done:{rid}"),
+        InlineKeyboardButton(text="10 daq", callback_data=f"snz:{rid}:10"),
+        InlineKeyboardButton(text="1 soat", callback_data=f"snz:{rid}:60"),
+        InlineKeyboardButton(text="Ertaga", callback_data=f"snz:{rid}:1440"),
+    ]])
+
+
+def when_lines(whens: list[datetime], repeat: str | None) -> str:
+    if repeat:
+        return f"🔁 {repeat_label(whens, repeat)}"
+    n = now()
+    return "\n".join(f"🕐 {short_when(w, n)}" for w in whens)
 
 
 # ---------------- Saqlash ----------------
@@ -97,25 +102,16 @@ async def save_and_confirm(message: Message, db: DB, state: FSMContext,
     future = sorted(w for w in whens if w > n)
     skipped += len(whens) - len(future)
     if not future:
-        await message.answer("⚠️ Bu vaqt o'tib ketgan. Qachon eslatay?\n" + WHEN_HINT)
+        await message.answer("⚠️ Bu vaqt o'tib ketgan. Qachon?\n" + WHEN_HINT)
         await state.set_state(Form.waiting_time)
         await state.update_data(text=text, whens=None, repeat=None)
         return
     future = future[:MAX_PER_MESSAGE]
     grp = await db.add_many(message.chat.id, text, future, repeat)
     await state.clear()
-
-    rep = f"\n🔁 Takrorlanadi: <b>{REPEAT_NAMES[repeat]}</b>" if repeat else ""
-    if len(future) == 1:
-        body = (f"🕐 <b>{format_dt(future[0], n)}</b>\n"
-                f"⏳ {format_left(future[0], n)}dan keyin eslataman")
-        head = "✅ Saqlandi!"
-    else:
-        body = "\n".join(f"🕐 <b>{format_dt(w, n)}</b>" for w in future)
-        head = f"✅ Saqlandi! ({len(future)} ta eslatma)"
-    warn = f"\n\n⚠️ {skipped} ta vaqt o'tib ketgani uchun qo'shilmadi." if skipped else ""
-    await message.answer(f"{head}\n\n📝 {html.escape(text)}\n{body}{rep}{warn}",
-                         reply_markup=kb_saved(grp, len(future)))
+    warn = f"\n<i>{skipped} ta vaqt o'tib ketgan, qo'shilmadi</i>" if skipped else ""
+    await message.answer(f"✅ <b>{html.escape(text)}</b>\n{when_lines(future, repeat)}{warn}",
+                         reply_markup=kb_saved(grp))
 
 
 # ---------------- Buyruqlar ----------------
@@ -123,19 +119,17 @@ async def save_and_confirm(message: Message, db: DB, state: FSMContext,
 async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
-        "👋 Salom! Men sizga kerakli ishlarni eslatib turaman.\n\n"
-        "Shunchaki yozing — nimani va qachon eslatishni:\n"
-        f"{EXAMPLES}\n\n"
-        "Agar vaqtni yozmasangiz — o'zim so'rayman 🙂\n\n"
-        "/yangi — yangi eslatma\n"
-        "/royxat — kutilayotgan eslatmalar\n"
-        "/bekor — joriy amalni bekor qilish"
+        "👋 Nimani va qachon eslatay? Shunchaki yozing:\n\n"
+        "<i>Kommunal to'lov 3 kundan keyin</i>\n"
+        "<i>ertaga soat 9da onamga qo'ng'iroq</i>\n"
+        "<i>har kuni soat 8da dori</i>\n\n"
+        "/royxat — eslatmalarim · /yordam — ko'proq misol"
     )
 
 
 @router.message(Command("yordam", "help"))
 async def cmd_help(message: Message):
-    await message.answer("Qanday yozish mumkin:\n" + EXAMPLES)
+    await message.answer("Misollar:\n" + EXAMPLES)
 
 
 @router.message(Command("bekor", "cancel"))
@@ -151,8 +145,8 @@ async def cmd_new(message: Message, state: FSMContext):
     await message.answer("📝 Nimani eslatay?")
 
 
-LIST_HEADER = "📋 Eslatmalaringiz:"
-EMPTY_LIST = "📭 Kutilayotgan eslatmalar yo'q."
+LIST_HEADER = "📋 Eslatmalar"
+EMPTY_LIST = "📭 Eslatmalar yo'q"
 
 
 async def build_list(chat_id: int, db: DB) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -163,11 +157,11 @@ async def build_list(chat_id: int, db: DB) -> tuple[str, InlineKeyboardMarkup | 
     n = now()
     for i, r in enumerate(rows, 1):
         when = r["remind_at"].astimezone(TZ)
-        rep = f" 🔁 {REPEAT_NAMES[r['repeat']]}" if r["repeat"] else ""
-        lines.append(f"<b>{i}.</b> {html.escape(r['text'])}\n    🕐 {format_dt(when, n)}{rep}")
+        label = f"🔁 {repeat_label([when], r['repeat'])}" if r["repeat"] else short_when(when, n)
+        lines.append(f"{i}. {html.escape(r['text'])} — <i>{label}</i>")
         buttons.append(InlineKeyboardButton(text=f"🗑 {i}", callback_data=f"del:{r['id']}"))
     kb = [buttons[i:i + 5] for i in range(0, len(buttons), 5)]
-    return (f"<b>{LIST_HEADER}</b>\n\n" + "\n\n".join(lines),
+    return (f"<b>{LIST_HEADER}</b>\n\n" + "\n".join(lines),
             InlineKeyboardMarkup(inline_keyboard=kb))
 
 
@@ -182,10 +176,10 @@ async def cmd_list(message: Message, db: DB):
 async def got_time(message: Message, state: FSMContext, db: DB):
     r = parse(message.text, now())
     if r is None or not (r.whens or r.past):
-        await message.answer("🤔 Vaqtni tushunmadim. Qaytadan yozing.\n" + WHEN_HINT)
+        await message.answer("🤔 Tushunmadim. Qachon?\n" + WHEN_HINT)
         return
     if r.past:
-        await message.answer("⚠️ Bu vaqt o'tib ketgan. Boshqa vaqt ayting.")
+        await message.answer("⚠️ Bu vaqt o'tib ketgan. Qachon?\n" + WHEN_HINT)
         return
     data = await state.get_data()
     await save_and_confirm(message, db, state, data["text"], r.whens, r.repeat, r.skipped)
@@ -196,7 +190,7 @@ async def got_text(message: Message, state: FSMContext, db: DB):
     data = await state.get_data()
     if data.get("whens"):
         whens = [datetime.fromisoformat(w) for w in data["whens"]]
-        await save_and_confirm(message, db, state, message.text.strip(), whens, data.get("repeat"))
+        await save_and_confirm(message, db, state, clean_text(message.text), whens, data.get("repeat"))
         return
     await handle_free_text(message, state, db)   # /yangi dan keyin: matn ichida vaqt ham bo'lishi mumkin
 
@@ -205,7 +199,7 @@ async def got_text(message: Message, state: FSMContext, db: DB):
 @router.message(StateFilter(None), F.text)
 async def free_text(message: Message, state: FSMContext, db: DB):
     if message.text.startswith("/"):
-        await message.answer("Bunday buyruq yo'q. /start ni bosing.")
+        await message.answer("Bunday buyruq yo'q. /yordam")
         return
     await handle_free_text(message, state, db)
 
@@ -215,21 +209,20 @@ async def handle_free_text(message: Message, state: FSMContext, db: DB):
 
     if r is None or not (r.whens or r.past):     # vaqt yo'q -> so'raymiz
         await state.set_state(Form.waiting_time)
-        await state.update_data(text=message.text.strip())
-        await message.answer("⏰ Qachon eslatay?\n" + WHEN_HINT)
+        await state.update_data(text=clean_text(message.text))
+        await message.answer("⏰ Qachon?\n" + WHEN_HINT)
         return
 
     if r.past:
         await state.set_state(Form.waiting_time)
         await state.update_data(text=r.text or message.text.strip())
-        await message.answer("⚠️ Bu vaqt o'tib ketgan. Qachon eslatay?\n" + WHEN_HINT)
+        await message.answer("⚠️ Bu vaqt o'tib ketgan. Qachon?\n" + WHEN_HINT)
         return
 
     if not r.text:                               # faqat vaqt bor -> matnni so'raymiz
         await state.set_state(Form.waiting_text)
         await state.update_data(whens=[w.isoformat() for w in r.whens], repeat=r.repeat)
-        times = "\n".join(f"🕐 {format_dt(w, now())}" for w in r.whens[:MAX_PER_MESSAGE])
-        await message.answer(f"{times}\n\n📝 Nimani eslatay?")
+        await message.answer(f"{when_lines(r.whens[:MAX_PER_MESSAGE], r.repeat)}\n📝 Nimani eslatay?")
         return
 
     await save_and_confirm(message, db, state, r.text, r.whens, r.repeat, r.skipped)
@@ -252,40 +245,41 @@ async def cb_delete(cb: CallbackQuery, db: DB):
         except TelegramBadRequest:
             pass   # "message is not modified" — ro'yxat o'zgarmagan
     elif ok:
-        await cb.message.edit_text("🗑 Eslatma bekor qilindi.")
+        await cb.message.edit_text(f"🗑 <s>{html.escape(title_of(cb.message))}</s>")
+
+
+def title_of(msg: Message) -> str:
+    """Xabarning birinchi qatoridan eslatma matnini oladi ("✅ Matn" -> "Matn")."""
+    first = (msg.text or "").split("\n", 1)[0]
+    return first.split(" ", 1)[1] if " " in first else first
 
 
 @router.callback_query(F.data.startswith("delg:"))
 async def cb_delete_group(cb: CallbackQuery, db: DB):
     grp = int(cb.data.split(":")[1])
     n = await db.delete_group(grp, cb.message.chat.id)
-    if not n:
-        await cb.answer("Allaqachon o'chirilgan yoki yuborilgan")
+    await cb.answer("🗑 Bekor qilindi" if n else "Allaqachon yuborilgan yoki o'chirilgan")
+    if n:
+        await cb.message.edit_text(f"🗑 <s>{html.escape(title_of(cb.message))}</s>")
+    else:
         await cb.message.edit_reply_markup(reply_markup=None)
-        return
-    await cb.answer("🗑 O'chirildi")
-    await cb.message.edit_text("🗑 Eslatma bekor qilindi." if n == 1 else f"🗑 {n} ta eslatma bekor qilindi.")
 
 
 @router.callback_query(F.data.startswith("done:"))
 async def cb_done(cb: CallbackQuery):
     await cb.answer("Barakalla! ✅")
-    await cb.message.edit_reply_markup(reply_markup=None)
-    await cb.message.answer("✅ Bajarildi deb belgilandi.")
+    await cb.message.edit_text(f"✅ <s>{html.escape(title_of(cb.message))}</s>")
 
 
 @router.callback_query(F.data.startswith("snz:"))
 async def cb_snooze(cb: CallbackQuery, db: DB):
     _, rid, minutes = cb.data.split(":")
     row = await db.get(int(rid), cb.message.chat.id)
-    if not row:
-        await cb.answer("Eslatma topilmadi")
-        return
+    text = row["text"] if row else title_of(cb.message)
     when = (now() + timedelta(minutes=int(minutes))).replace(second=0, microsecond=0)
-    await db.add(cb.message.chat.id, row["text"], when, None)   # bir martalik nusxa
+    await db.add(cb.message.chat.id, text, when, None)   # bir martalik nusxa
     await cb.answer("⏰ Keyinga surildi")
-    await cb.message.edit_reply_markup(reply_markup=None)
-    await cb.message.answer(f"⏰ {format_dt(when, now())} da yana eslataman.")
+    await cb.message.edit_text(f"🔔 <b>{html.escape(text)}</b>\n⏰ <i>{short_when(when, now())}</i>")
 
 
 # ---------------- Fon jarayoni: eslatmalarni yuborish ----------------
@@ -296,10 +290,10 @@ async def scheduler(bot: Bot, db: DB):
             for r in await db.due():
                 when = r["remind_at"].astimezone(TZ)
                 late = now() - when > timedelta(minutes=5)
-                note = f"\n\n<i>(kechikib yuborildi — rejadagi vaqt: {format_dt(when, now())})</i>" if late else ""
+                note = f"\n<i>kechikdi: {short_when(when, now())} edi</i>" if late else ""
                 try:
                     await bot.send_message(
-                        r["chat_id"], f"🔔 <b>Eslatma!</b>\n\n{html.escape(r['text'])}{note}",
+                        r["chat_id"], f"🔔 <b>{html.escape(r['text'])}</b>{note}",
                         reply_markup=kb_alert(r["id"]))
                 except TelegramRetryAfter as e:
                     await asyncio.sleep(e.retry_after)

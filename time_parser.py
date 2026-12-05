@@ -66,6 +66,8 @@ _SEP = r"\s*(?:,|\bva\b|\bhamda\b)\s*"
 RE_REL_LIST = re.compile(
     rf"\b((?:{_REL_ITEM}{_SEP})+{_NUM}\s*{_UNIT})(?:dan|tan|lardan)?\s*"
     r"(?:keyin|so'ng|song|o'tib|otib|o'tgach|ichida)\b", F)
+# "ikki kunda", "1 soatda", "10 minutda" (= shuncha vaqtdan keyin)
+RE_REL_DA = re.compile(rf"\b({_NUM}\s*{_UNIT})da\b", F)
 RE_REL_PAIR = re.compile(rf"({_NUM})\s*({_UNIT})", F)
 RE_YARIM_UNIT = re.compile(rf"\byarim\s*({_UNIT})(?:dan)?\s*(?:keyin|so'ng|o'tib|ichida)\b", F)
 RE_TIME_SOAT = re.compile(
@@ -208,6 +210,7 @@ def parse(text: str, now: datetime) -> ParseResult | None:
     # --- Nisbiy vaqtlar ---
     rels = [r for m in find_all(RE_REL_LIST) for r in _expand_rel_list(m.group(1))]
     rels += [m.group(1) for m in find_all(RE_REL)]
+    rels += [m.group(1) for m in find_all(RE_REL_DA)]
     rels += ["yarim " + m.group(1) for m in find_all(RE_YARIM_UNIT)]
 
     # --- Soatlar: (soat, daqiqa, aniq_24_soat_formatmi) ---
@@ -372,3 +375,46 @@ def format_left(dt: datetime, now: datetime) -> str:
     if mi and not d:
         parts.append(f"{mi} daqiqa")
     return " ".join(parts) or "1 daqiqa"
+
+
+def clean_text(text: str) -> str:
+    """ "menga kitob qaytarishni eslat" -> "Kitob qaytarishni" """
+    rest = RE_FILLER.sub(" ", text.translate(_APOS))
+    rest = re.sub(r"\s+", " ", rest).strip(" ,.;:-–—!?\n\t")
+    return (rest[0].upper() + rest[1:]) if rest else text.strip()
+
+
+# ---------------- Qisqa formatlar (bot xabarlari uchun) ----------------
+def short_when(dt: datetime, now: datetime) -> str:
+    """ "Bugun, 21:15" / "Ertaga, 09:00" / "Seshanba, 8-dekabr, 19:03" """
+    days = (dt.date() - now.date()).days
+    hm = f"{dt:%H:%M}"
+    if days == 0:
+        return f"Bugun, {hm}"
+    if days == 1:
+        return f"Ertaga, {hm}"
+    if days == 2:
+        return f"Indinga, {hm}"
+    d = f"{dt.day}-{MONTH_NAMES[dt.month - 1]}"
+    if dt.year != now.year:
+        d += f" {dt.year}"
+    return f"{WEEKDAY_NAMES[dt.weekday()].capitalize()}, {d}, {hm}"
+
+
+def repeat_label(whens: list[datetime], repeat: str) -> str:
+    """ "Har kuni, 08:00 va 20:00" / "Har dushanba, 10:00" / "Har oy 12-sanada, 10:00" """
+    def join(items):
+        items = list(dict.fromkeys(items))
+        return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " va " + items[-1]
+
+    times = join(sorted(f"{w:%H:%M}" for w in whens))
+    if repeat == "daily":
+        return f"Har kuni, {times}"
+    if repeat == "weekly":
+        days = join(WEEKDAY_NAMES[i] for i in sorted({w.weekday() for w in whens}))
+        return f"Har {days}, {times}"
+    if repeat == "monthly":
+        return f"Har oy {join(str(d) for d in sorted({w.day for w in whens}))}-sanada, {times}"
+    if repeat == "yearly":
+        return f"Har yili {join(f'{w.day}-{MONTH_NAMES[w.month - 1]}' for w in sorted(whens))}, {times}"
+    return times
