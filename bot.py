@@ -136,12 +136,14 @@ async def cmd_new(message: Message, state: FSMContext):
     await message.answer("📝 Nimani eslatay?")
 
 
-@router.message(Command("royxat", "list"))
-async def cmd_list(message: Message, db: DB):
-    rows = await db.upcoming(message.chat.id)
+LIST_HEADER = "📋 Eslatmalaringiz:"
+EMPTY_LIST = "📭 Kutilayotgan eslatmalar yo'q."
+
+
+async def build_list(chat_id: int, db: DB) -> tuple[str, InlineKeyboardMarkup | None]:
+    rows = await db.upcoming(chat_id)
     if not rows:
-        await message.answer("📭 Kutilayotgan eslatmalar yo'q.")
-        return
+        return EMPTY_LIST, None
     lines, buttons = [], []
     n = now()
     for i, r in enumerate(rows, 1):
@@ -150,8 +152,14 @@ async def cmd_list(message: Message, db: DB):
         lines.append(f"<b>{i}.</b> {html.escape(r['text'])}\n    🕐 {format_dt(when, n)}{rep}")
         buttons.append(InlineKeyboardButton(text=f"🗑 {i}", callback_data=f"del:{r['id']}"))
     kb = [buttons[i:i + 5] for i in range(0, len(buttons), 5)]
-    await message.answer("📋 <b>Eslatmalaringiz:</b>\n\n" + "\n\n".join(lines),
-                         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    return (f"<b>{LIST_HEADER}</b>\n\n" + "\n\n".join(lines),
+            InlineKeyboardMarkup(inline_keyboard=kb))
+
+
+@router.message(Command("royxat", "list"))
+async def cmd_list(message: Message, db: DB):
+    text, kb = await build_list(message.chat.id, db)
+    await message.answer(text, reply_markup=kb)
 
 
 # ---------------- Savol-javob holatlari ----------------
@@ -215,12 +223,20 @@ async def handle_free_text(message: Message, state: FSMContext, db: DB):
 @router.callback_query(F.data.startswith("del:"))
 async def cb_delete(cb: CallbackQuery, db: DB):
     rid = int(cb.data.split(":")[1])
-    ok = await db.delete(rid, cb.message.chat.id)
-    await cb.answer("🗑 O'chirildi" if ok else "Topilmadi (allaqachon o'chirilgan)")
-    if ok and cb.message.text and cb.message.text.startswith("✅"):
-        await cb.message.edit_text("🗑 Eslatma bekor qilindi.")
+    chat_id = cb.message.chat.id
+    ok = await db.delete(rid, chat_id)
+    await cb.answer("🗑 O'chirildi" if ok else "Allaqachon o'chirilgan")
+    msg_text = cb.message.text or ""
+
+    if msg_text.startswith(LIST_HEADER):
+        # Ro'yxat xabarining o'zini yangilaymiz (o'chirilgan qator yo'qoladi)
+        text, kb = await build_list(chat_id, db)
+        try:
+            await cb.message.edit_text(text, reply_markup=kb)
+        except TelegramBadRequest:
+            pass   # "message is not modified" — ro'yxat o'zgarmagan
     elif ok:
-        await cb.message.answer("🗑 O'chirildi. Yangilangan ro'yxat: /royxat")
+        await cb.message.edit_text("🗑 Eslatma bekor qilindi.")
 
 
 @router.callback_query(F.data.startswith("done:"))
