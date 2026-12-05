@@ -258,7 +258,7 @@ def title_of(msg: Message) -> str:
 async def cb_delete_group(cb: CallbackQuery, db: DB):
     grp = int(cb.data.split(":")[1])
     n = await db.delete_group(grp, cb.message.chat.id)
-    await cb.answer("🗑 Bekor qilindi" if n else "Allaqachon yuborilgan yoki o'chirilgan")
+    await cb.answer("🗑 Eslatmani o'chirish" if n else "Allaqachon yuborilgan yoki o'chirilgan")
     if n:
         await cb.message.edit_text(f"🗑 <s>{html.escape(title_of(cb.message))}</s>")
     else:
