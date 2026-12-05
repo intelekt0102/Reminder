@@ -407,7 +407,13 @@ async def scheduler(bot: Bot, db: DB):
                     await asyncio.sleep(e.retry_after)
                     continue                                  # keyingi aylanishda qayta urinadi
                 except (TelegramForbiddenError, TelegramBadRequest) as e:
-                    log.warning("Yuborib bo'lmadi #%s: %s", r["id"], e)   # bot bloklangan va h.k.
+                    gone = isinstance(e, TelegramForbiddenError) or any(
+                        k in str(e).lower() for k in ("chat not found", "user is deactivated", "bot was blocked"))
+                    if gone:                                  # botni bloklagan yoki akkauntini o'chirgan
+                        n = await db.delete_user_reminders(r["chat_id"])
+                        log.info("Foydalanuvchi %s botni bloklagan — %s ta eslatmasi o'chirildi", r["chat_id"], n)
+                        continue
+                    log.warning("Yuborib bo'lmadi #%s: %s", r["id"], e)
                 if r["repeat"]:
                     nxt = when
                     while nxt <= now():
