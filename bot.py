@@ -288,7 +288,7 @@ async def cb_delete(cb: CallbackQuery, db: DB):
 
 
 def title_of(msg: Message) -> str:
-    """Xabarning birinchi qatoridan eslatma matnini oladi ("📌 Matn" -> "Matn")."""
+    """Xabarning birinchi qatoridan eslatma matnini oladi ("✅ Matn" -> "Matn")."""
     first = (msg.text or "").split("\n", 1)[0]
     return first.split(" ", 1)[1] if " " in first else first
 
