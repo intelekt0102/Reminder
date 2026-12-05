@@ -87,7 +87,7 @@ async def message_gate(handler, event: Message, data):
         return await handler(event, data)
     if st is None:
         await new_request(event.from_user, db, data["bot"])
-        await event.answer("👋 Salom! Bu bot faqat admin ruxsati bilan ishlaydi.\n\n"
+        await event.answer("Assalomu alaykum! Bu bot faqat admin ruxsati bilan ishlaydi.\n\n"
                            "So'rovingiz adminga yuborildi. Tasdiqlansa, shu yerga xabar keladi.")
     elif st == "pending":
         await event.answer("⏳ So'rovingiz hali ko'rib chiqilmoqda. Tasdiqlansa, xabar beraman.")
@@ -144,7 +144,7 @@ async def decide(action: str, uid: int, admin_id: int, db: DB, bot: Bot) -> str:
         ok = await db.set_status(uid, "approved", admin_id, only_if=("pending", "rejected", "blocked"))
         if ok:
             _cache[uid] = "approved"
-            await notify(bot, uid, "✅ <b>So'rovingiz qabul qilindi!</b>\n\n" + _welcome)
+            await notify(bot, uid, "✅ <b>So'rovingiz tasdiqlandi! endi Siz botdan foydalanish huquqiga egasiz!</b>\n\n" + _welcome)
             return "✅ Qabul qilindi"
     elif action == "no":
         ok = await db.set_status(uid, "rejected", admin_id, only_if=("pending",))
