@@ -356,7 +356,7 @@ async def cb_snooze(cb: CallbackQuery, db: DB):
     new_id = await db.add(cb.message.chat.id, text, when, None)   # bir martalik nusxa
     await cb.answer("⏰ Keyinga surildi")
     await cb.message.edit_text(
-        f"📣 <b>{esc(text)}</b>\n⏰ {short_when(when, now())}",
+        f"📌 <b>{esc(text)}</b>\n⏰ {short_when(when, now())}",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="🗑 Eslatmani bekor qilish", callback_data=f"del:{new_id}")]]),
     )
